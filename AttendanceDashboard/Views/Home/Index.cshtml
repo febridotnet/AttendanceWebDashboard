@@ -1,0 +1,294 @@
+﻿@model AttendanceDashboard.Models.DashboardViewModel
+@{
+    ViewData["Title"] = "Attendance Dashboard";
+    var customDateRange = Model.DateFrom.HasValue && Model.DateTo.HasValue && Model.DateFrom != Model.DateTo;
+}
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="display-6 mb-0">Attendance Dashboard</h1>
+    <span class="badge text-bg-primary fs-6">
+        @if (Model.DateFrom.HasValue && Model.DateTo.HasValue)
+        {
+            <text>@(Model.DateFrom.Value == Model.DateTo.Value
+                ? Model.DateFrom.Value.ToString("ddd, dd MMM yyyy")
+                : Model.DateFrom.Value.ToString("dd MMM yyyy") + " \u2013 " + Model.DateTo.Value.ToString("dd MMM yyyy"))</text>
+        }
+        else
+        {
+            <text>All dates</text>
+        }
+        @if (!string.IsNullOrEmpty(Model.Location))
+        {
+            <text>| @Model.Location</text>
+        }
+        @if (!string.IsNullOrEmpty(Model.Employee))
+        {
+            <text>| @Model.Employee</text>
+        }
+    </span>
+</div>
+
+<form method="get" id="filterForm" class="mb-4">
+    <div class="row g-2 align-items-end">
+    <div class="col-md-3">
+        <label class="form-label mb-1" for="dateFilter">Date</label>
+        <select id="dateFilter" name="dateSelect" class="form-select" aria-label="Date">
+            <option value="">All dates</option>
+            @foreach (var d in Model.AvailableDates)
+            {
+                <option value="@d.ToString("yyyy-MM-dd")" selected="@(Model.DateFrom.HasValue && Model.DateFrom == Model.DateTo && Model.DateFrom == d)">@d.ToString("ddd, dd MMM yyyy")</option>
+            }
+            <option value="__custom__" selected="@(customDateRange)">Custom range...</option>
+        </select>
+    </div>
+    <div class="col-md-3">
+        <label class="form-label mb-1" for="locationFilter">Location</label>
+        <select id="locationFilter" name="location" class="form-select" aria-label="Location">
+            <option value="">All locations</option>
+            @foreach (var l in Model.AvailableLocations)
+            {
+                <option value="@l" selected="@(Model.Location == l)">@l</option>
+            }
+        </select>
+    </div>
+    <div class="col-md-3">
+        <label class="form-label mb-1" for="employeeFilter">Employee</label>
+        <select id="employeeFilter" name="employee" class="form-select" aria-label="Employee">
+            <option value="">All employees</option>
+            @foreach (var e in Model.AvailableEmployees)
+            {
+                <option value="@e" selected="@(Model.Employee == e)">@e</option>
+            }
+        </select>
+    </div>
+    <div class="col-md-3">
+        <a class="btn btn-outline-secondary" asp-action="Index">Reset</a>
+    </div>
+    </div>
+    <div class="row g-2 mt-1" id="rangeRow" hidden="@(customDateRange ? null : true)">
+        <div class="col-md-3">
+            <label class="form-label mb-1" for="dateFrom">From</label>
+            <input type="date" id="dateFrom" name="dateFrom" class="form-control" value="@(Model.DateFrom?.ToString("yyyy-MM-dd"))" />
+        </div>
+        <div class="col-md-3">
+            <label class="form-label mb-1" for="dateTo">To</label>
+            <input type="date" id="dateTo" name="dateTo" class="form-control" value="@(Model.DateTo?.ToString("yyyy-MM-dd"))" />
+        </div>
+        <div class="col-md-3">
+            <label class="form-label mb-1">&nbsp;</label>
+            <button type="submit" class="btn btn-primary d-block">Apply range</button>
+        </div>
+    </div>
+</form>
+
+<div class="row g-3 mb-4">
+    <div class="col-md-3">
+        <div class="card text-bg-primary h-100">
+            <div class="card-body">
+                <div class="fs-4 fw-bold">@Model.TotalRecords</div>
+                <div class="opacity-75">Attendance Records</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card text-bg-danger h-100">
+            <div class="card-body">
+                <div class="fs-4 fw-bold">@Model.TotalAbsenceDays</div>
+                <div class="opacity-75">Total Absence Days</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card text-bg-success h-100">
+            <div class="card-body">
+                <div class="fs-4 fw-bold">@Model.TotalEmployees</div>
+                <div class="opacity-75">Employees</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card text-bg-secondary h-100">
+            <div class="card-body">
+                <div class="fs-4 fw-bold">@Model.TotalLocations</div>
+                <div class="opacity-75">Locations</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-6">
+        <div class="card h-100">
+            <div class="card-header">Absences by Day</div>
+            <div class="card-body">
+                <canvas id="byDayChart"></canvas>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="card h-100">
+            <div class="card-header">Absences by Day of Week</div>
+            <div class="card-body">
+                <canvas id="byDOWChart"></canvas>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="card h-100">
+            <div class="card-header">Top 15 Locations by Absence Days</div>
+            <div class="card-body">
+                <canvas id="byLocationChart"></canvas>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="card h-100">
+            <div class="card-header">Top 15 Employees by Absence Days</div>
+            <div class="card-body">
+                <canvas id="byEmployeeChart"></canvas>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card mt-4">
+    <div class="card-header">Location Summary</div>
+    <div class="card-body table-responsive">
+        <table class="table table-striped table-hover mb-0">
+            <thead>
+                <tr>
+                    <th>Location</th>
+                    <th class="text-end">Employees</th>
+                    <th class="text-end">Absence Days</th>
+                    <th class="text-end">Records</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var loc in Model.TopLocations)
+                {
+                    <tr>
+                        <td>@loc.LocationName</td>
+                        <td class="text-end">@loc.Employees</td>
+                        <td class="text-end">@loc.AbsenceDays</td>
+                        <td class="text-end">@loc.Records</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@section Scripts {
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/tom-select@2.3.1/dist/css/tom-select.bootstrap5.min.css" />
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/tom-select@2.3.1/dist/js/tom-select.complete.min.js"></script>
+    <script>
+        const filterForm = document.getElementById('filterForm');
+        const rangeRow = document.getElementById('rangeRow');
+        const dateFrom = document.getElementById('dateFrom');
+        const dateTo = document.getElementById('dateTo');
+
+        document.querySelectorAll('#filterForm select').forEach(function (s) {
+            new TomSelect(s, {
+                allowEmptyOption: true,
+                placeholder: 'Search or select',
+                onChange: function (value) {
+                    if (s.id !== 'dateFilter') {
+                        filterForm.submit();
+                        return;
+                    }
+                    if (value === '__custom__') {
+                        rangeRow.hidden = false;
+                        dateFrom.focus();
+                        return;
+                    }
+                    rangeRow.hidden = true;
+                    if (value === '') {
+                        dateFrom.value = '';
+                        dateTo.value = '';
+                    } else {
+                        dateFrom.value = value;
+                        dateTo.value = value;
+                    }
+                    filterForm.submit();
+                }
+            });
+        });
+    </script>
+    <script>
+        const palette = ['#0d6efd', '#dc3545', '#198754', '#ffc107', '#6f42c1', '#fd7e14',
+                         '#20c997', '#d63384', '#0dcaf0', '#6610f2', '#ff5722', '#795548',
+                         '#3f51b5', '#009688', '#e91e63'];
+
+        function makeChart(id, config) {
+            const el = document.getElementById(id);
+            if (el) new Chart(el, config);
+        }
+
+        makeChart('byDayChart', {
+            type: 'line',
+            data: {
+                labels: @Html.Raw(Json.Serialize(Model.AbsencesByDay.Select(x => x.Label))),
+                datasets: [{
+                    label: 'Absence days',
+                    data: @Html.Raw(Json.Serialize(Model.AbsencesByDay.Select(x => x.Value))),
+                    borderColor: '#0d6efd',
+                    backgroundColor: 'rgba(13,110,253,0.15)',
+                    fill: true,
+                    tension: 0.3
+                }]
+            },
+            options: { responsive: true, plugins: { legend: { display: false } } }
+        });
+
+        makeChart('byDOWChart', {
+            type: 'bar',
+            data: {
+                labels: @Html.Raw(Json.Serialize(Model.AbsencesByDayOfWeek.Select(x => x.Label))),
+                datasets: [{
+                    label: 'Absence days',
+                    data: @Html.Raw(Json.Serialize(Model.AbsencesByDayOfWeek.Select(x => x.Value))),
+                    backgroundColor: 'rgba(220,53,69,0.7)'
+                }]
+            },
+            options: { responsive: true, plugins: { legend: { display: false } } }
+        });
+
+        makeChart('byLocationChart', {
+            type: 'pie',
+            data: {
+                labels: @Html.Raw(Json.Serialize(Model.AbsencesByLocation.Select(x => x.Label))),
+                datasets: [{
+                    label: 'Absence days',
+                    data: @Html.Raw(Json.Serialize(Model.AbsencesByLocation.Select(x => x.Value))),
+                    backgroundColor: palette.slice(0, @Model.AbsencesByLocation.Count),
+                    borderColor: '#fff',
+                    borderWidth: 1
+                }]
+            },
+            options: {
+                responsive: true,
+                plugins: {
+                    legend: { position: 'right' }
+                }
+            }
+        });
+
+        makeChart('byEmployeeChart', {
+            type: 'bar',
+            data: {
+                labels: @Html.Raw(Json.Serialize(Model.AbsencesByEmployee.Select(x => x.Label))),
+                datasets: [{
+                    label: 'Absence days',
+                    data: @Html.Raw(Json.Serialize(Model.AbsencesByEmployee.Select(x => x.Value))),
+                    backgroundColor: palette.slice(0, @Model.AbsencesByEmployee.Count)
+                }]
+            },
+            options: {
+                responsive: true,
+                indexAxis: 'y',
+                plugins: { legend: { display: false } }
+            }
+        });
+    </script>
+}
