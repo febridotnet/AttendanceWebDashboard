@@ -18,12 +18,16 @@ public class AttendanceService
     public DashboardViewModel GetDashboard(DashboardFilter? filter)
     {
         filter ??= new DashboardFilter();
+        filter.Location = (filter.Location ?? new()).Where(l => !string.IsNullOrWhiteSpace(l)).ToList();
         var vm = new DashboardViewModel
         {
             DateFrom = filter.DateFrom,
             DateTo = filter.DateTo,
             Location = filter.Location,
-            Employee = filter.Employee
+            Employee = filter.Employee,
+            Unit = filter.Unit,
+            Organization = filter.Organization,
+            Division = filter.Division
         };
 
         using var conn = new SqlConnection(_connectionString);
@@ -32,6 +36,9 @@ public class AttendanceService
         vm.AvailableDates = QueryDates(conn);
         vm.AvailableLocations = QueryStrings(conn, "SELECT DISTINCT LocationName FROM dbo.AttendanceRecords ORDER BY LocationName");
         vm.AvailableEmployees = QueryStrings(conn, "SELECT DISTINCT EmpName FROM dbo.AttendanceRecords ORDER BY EmpName");
+        vm.AvailableUnits = QueryStrings(conn, "SELECT DISTINCT Unit FROM dbo.AbsenceDates WHERE Unit IS NOT NULL AND Unit <> '' ORDER BY Unit");
+        vm.AvailableOrganizations = QueryStrings(conn, "SELECT DISTINCT Organization FROM dbo.AbsenceDates WHERE Organization IS NOT NULL AND Organization <> '' ORDER BY Organization");
+        vm.AvailableDivisions = QueryStrings(conn, "SELECT DISTINCT Division FROM dbo.AbsenceDates WHERE Division IS NOT NULL AND Division <> '' ORDER BY Division");
 
         if (vm.AvailableDates.Count > 0)
         {
@@ -92,6 +99,10 @@ public class AttendanceService
 
         vm.TopLocations = QueryLocations(conn, where, parameters);
 
+        var empLocRows = QueryEmployeeLocations(conn, where, parameters);
+        (vm.AbsencesByEmployeeLocation, vm.EmployeeLocationCategories) = BuildEmployeeLocationSeries(empLocRows, 10);
+        vm.TopLocationsByEmployees = TopLocationsByEmployees(empLocRows);
+
         return vm;
     }
 
@@ -118,16 +129,40 @@ public class AttendanceService
             });
         }
 
-        if (!string.IsNullOrWhiteSpace(filter.Location))
+        if (filter.Location is { Count: > 0 })
         {
-            conditions.Add("LocationName = @Loc");
-            parameters.Add(new SqlParameter("@Loc", SqlDbType.NVarChar, 200) { Value = filter.Location });
+            var placeholders = new List<string>();
+            for (int i = 0; i < filter.Location.Count; i++)
+            {
+                var name = $"@Loc{i}";
+                placeholders.Add(name);
+                parameters.Add(new SqlParameter(name, SqlDbType.NVarChar, 200) { Value = filter.Location[i] });
+            }
+            conditions.Add($"LocationName IN ({string.Join(", ", placeholders)})");
         }
 
         if (!string.IsNullOrWhiteSpace(filter.Employee))
         {
             conditions.Add("EmpName = @Emp");
             parameters.Add(new SqlParameter("@Emp", SqlDbType.NVarChar, 200) { Value = filter.Employee });
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.Unit))
+        {
+            conditions.Add("Unit = @Unit");
+            parameters.Add(new SqlParameter("@Unit", SqlDbType.NVarChar, 200) { Value = filter.Unit });
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.Organization))
+        {
+            conditions.Add("Organization = @Organization");
+            parameters.Add(new SqlParameter("@Organization", SqlDbType.NVarChar, 200) { Value = filter.Organization });
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.Division))
+        {
+            conditions.Add("Division = @Division");
+            parameters.Add(new SqlParameter("@Division", SqlDbType.NVarChar, 200) { Value = filter.Division });
         }
 
         var where = conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "";
@@ -195,6 +230,12 @@ public class AttendanceService
             FROM dbo.AbsenceDates{where}
             GROUP BY LocationName
             ORDER BY COUNT(*) DESC", conn);
+
+     //   using var cmd = new SqlCommand($@"
+	    //select LOCATIONNAME, count(EmpName) Employees,0 as AbsenceDays, 0 as Records
+	    //from dbo.absenceDates{where}
+	    //group by LocationName;", conn);
+
         cmd.Parameters.AddRange(CloneParameters(parameters));
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
@@ -208,6 +249,61 @@ public class AttendanceService
             });
         }
         return result;
+    }
+
+    private static List<(string Employee, string Location, int Count)> QueryEmployeeLocations(SqlConnection conn, string where, List<SqlParameter> parameters)
+    {
+        var result = new List<(string Employee, string Location, int Count)>();
+        using var cmd = new SqlCommand($@"
+            SELECT EmpName, LocationName, COUNT(*) AS N
+            FROM dbo.AbsenceDates{where}
+            GROUP BY EmpName, LocationName", conn);
+        cmd.Parameters.AddRange(CloneParameters(parameters));
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            result.Add((reader.GetString(0), reader.GetString(1), reader.GetInt32(2)));
+        }
+        return result;
+    }
+
+    private static (List<StackedBarSeries> Series, List<string> Categories) BuildEmployeeLocationSeries(
+        List<(string Employee, string Location, int Count)> rows, int topLocations)
+    {
+        var topEmp = rows
+            .GroupBy(x => x.Employee)
+            .OrderByDescending(g => g.Sum(x => x.Count))
+            .Take(15)
+            .Select(g => (Name: g.Key, Values: g.ToDictionary(x => x.Location, x => (double)x.Count)))
+            .ToList();
+
+        var categories = rows
+            .GroupBy(x => x.Location)
+            .OrderByDescending(g => g.Sum(x => x.Count))
+            .Take(topLocations)
+            .Select(g => g.Key)
+            .ToList();
+
+        var series = new List<StackedBarSeries>();
+        foreach (var (name, values) in topEmp)
+        {
+            var padded = new Dictionary<string, double>();
+            foreach (var loc in categories)
+                padded[loc] = values.TryGetValue(loc, out var v) ? v : 0;
+            series.Add(new StackedBarSeries { Label = name, Values = padded });
+        }
+
+        return (series, categories);
+    }
+
+    private static List<ChartSeries> TopLocationsByEmployees(List<(string Employee, string Location, int Count)> rows)
+    {
+        return rows
+            .GroupBy(x => x.Location)
+            .Select(g => new ChartSeries { Label = g.Key, Value = g.Select(x => x.Employee).Distinct().Count() })
+            .OrderByDescending(x => x.Value)
+            .Take(15)
+            .ToList();
     }
 
     private static List<DateOnly> QueryDates(SqlConnection conn)

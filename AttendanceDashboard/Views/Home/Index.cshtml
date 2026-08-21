@@ -2,6 +2,17 @@
 @{
     ViewData["Title"] = "Attendance Dashboard";
     var customDateRange = Model.DateFrom.HasValue && Model.DateTo.HasValue && Model.DateFrom != Model.DateTo;
+    string dateLabel;
+    if (Model.DateFrom.HasValue && Model.DateTo.HasValue)
+    {
+        dateLabel = Model.DateFrom.Value == Model.DateTo.Value
+            ? Model.DateFrom.Value.ToString("ddd, dd MMM yyyy")
+            : Model.DateFrom.Value.ToString("dd MMM yyyy") + " \u2013 " + Model.DateTo.Value.ToString("dd MMM yyyy");
+    }
+    else
+    {
+        dateLabel = "All dates";
+    }
 }
 
 <div class="d-flex justify-content-between align-items-center mb-3">
@@ -17,13 +28,25 @@
         {
             <text>All dates</text>
         }
-        @if (!string.IsNullOrEmpty(Model.Location))
+        @if (Model.Location.Count > 0)
         {
-            <text>| @Model.Location</text>
+            <text>| @string.Join(", ", Model.Location)</text>
         }
         @if (!string.IsNullOrEmpty(Model.Employee))
         {
             <text>| @Model.Employee</text>
+        }
+        @if (!string.IsNullOrEmpty(Model.Unit))
+        {
+            <text>| @Model.Unit</text>
+        }
+        @if (!string.IsNullOrEmpty(Model.Organization))
+        {
+            <text>| @Model.Organization</text>
+        }
+        @if (!string.IsNullOrEmpty(Model.Division))
+        {
+            <text>| @Model.Division</text>
         }
     </span>
 </div>
@@ -34,22 +57,25 @@
         <label class="form-label mb-1" for="dateFilter">Date</label>
         <select id="dateFilter" name="dateSelect" class="form-select" aria-label="Date">
             <option value="">All dates</option>
+                <option value="__custom__" selected="@(customDateRange)">Custom range...</option>
             @foreach (var d in Model.AvailableDates)
             {
                 <option value="@d.ToString("yyyy-MM-dd")" selected="@(Model.DateFrom.HasValue && Model.DateFrom == Model.DateTo && Model.DateFrom == d)">@d.ToString("ddd, dd MMM yyyy")</option>
             }
-            <option value="__custom__" selected="@(customDateRange)">Custom range...</option>
         </select>
     </div>
     <div class="col-md-3">
         <label class="form-label mb-1" for="locationFilter">Location</label>
-        <select id="locationFilter" name="location" class="form-select" aria-label="Location">
-            <option value="">All locations</option>
+        <select id="locationFilter" name="location" class="form-select location-picker" multiple aria-label="Location">
             @foreach (var l in Model.AvailableLocations)
             {
-                <option value="@l" selected="@(Model.Location == l)">@l</option>
+                <option value="@l" selected="@(Model.Location.Contains(l))">@l</option>
             }
         </select>
+        <div class="mt-1">
+            <button type="button" id="selectAllLoc" class="btn btn-sm btn-outline-secondary">Select all</button>
+            <button type="button" id="unselectAllLoc" class="btn btn-sm btn-outline-secondary">Unselect all</button>
+        </div>
     </div>
     <div class="col-md-3">
         <label class="form-label mb-1" for="employeeFilter">Employee</label>
@@ -77,6 +103,38 @@
         <div class="col-md-3">
             <label class="form-label mb-1">&nbsp;</label>
             <button type="submit" class="btn btn-primary d-block">Apply range</button>
+        </div>
+    </div>
+    <div class="row g-2 mt-1">
+        <div class="col-md-4">
+            <label class="form-label mb-1" for="unitFilter">Unit</label>
+            <select id="unitFilter" name="unit" class="form-select" aria-label="Unit">
+                <option value="">All units</option>
+                @foreach (var u in Model.AvailableUnits)
+                {
+                    <option value="@u" selected="@(Model.Unit == u)">@u</option>
+                }
+            </select>
+        </div>
+        <div class="col-md-4">
+            <label class="form-label mb-1" for="organizationFilter">Organization</label>
+            <select id="organizationFilter" name="organization" class="form-select" aria-label="Organization">
+                <option value="">All organizations</option>
+                @foreach (var o in Model.AvailableOrganizations)
+                {
+                    <option value="@o" selected="@(Model.Organization == o)">@o</option>
+                }
+            </select>
+        </div>
+        <div class="col-md-4">
+            <label class="form-label mb-1" for="divisionFilter">Division</label>
+            <select id="divisionFilter" name="division" class="form-select" aria-label="Division">
+                <option value="">All divisions</option>
+                @foreach (var d in Model.AvailableDivisions)
+                {
+                    <option value="@d" selected="@(Model.Division == d)">@d</option>
+                }
+            </select>
         </div>
     </div>
 </form>
@@ -119,7 +177,7 @@
 <div class="row g-3">
     <div class="col-lg-6">
         <div class="card h-100">
-            <div class="card-header">Absences by Day</div>
+            <div class="card-header">Absences by Day <span class="badge text-bg-light ms-1">@dateLabel</span></div>
             <div class="card-body">
                 <canvas id="byDayChart"></canvas>
             </div>
@@ -127,7 +185,7 @@
     </div>
     <div class="col-lg-6">
         <div class="card h-100">
-            <div class="card-header">Absences by Day of Week</div>
+            <div class="card-header">Absences by Day of Week <span class="badge text-bg-light ms-1">@dateLabel</span></div>
             <div class="card-body">
                 <canvas id="byDOWChart"></canvas>
             </div>
@@ -135,7 +193,7 @@
     </div>
     <div class="col-lg-6">
         <div class="card h-100">
-            <div class="card-header">Top 15 Locations by Absence Days</div>
+            <div class="card-header">Top 15 Locations by Absence Days <span class="badge text-bg-light ms-1">@dateLabel</span></div>
             <div class="card-body">
                 <canvas id="byLocationChart"></canvas>
             </div>
@@ -143,16 +201,35 @@
     </div>
     <div class="col-lg-6">
         <div class="card h-100">
-            <div class="card-header">Top 15 Employees by Absence Days</div>
+            <div class="card-header">Top 15 Employees by Absence Days <span class="badge text-bg-light ms-1">@dateLabel</span></div>
             <div class="card-body">
                 <canvas id="byEmployeeChart"></canvas>
+            </div>
+        </div>
+    </div>
+    @* <div class="col-6">
+        <div class="card h-100">
+            <div class="card-header">Top 15 Employees by Location</div>
+            <div class="card-body">
+                <canvas id="byEmpLocChart"></canvas>
+            </div>
+        </div>
+    </div> *@
+    <div class="col-12">
+        <div class="card h-100">
+            <div class="card-header">Top 15 Locations by Employees <span class="badge text-bg-light ms-1">@dateLabel</span></div>
+            <div class="card-body">
+                <canvas id="byLocEmpChart"></canvas>
             </div>
         </div>
     </div>
 </div>
 
 <div class="card mt-4">
-    <div class="card-header">Location Summary</div>
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <span>Location Summary <span class="badge text-bg-light ms-1">@dateLabel</span></span>
+        <button type="button" class="btn btn-sm btn-success" id="exportBtn">Export to Excel</button>
+    </div>
     <div class="card-body table-responsive">
         <table class="table table-striped table-hover mb-0">
             <thead>
@@ -160,17 +237,23 @@
                     <th>Location</th>
                     <th class="text-end">Employees</th>
                     <th class="text-end">Absence Days</th>
-                    <th class="text-end">Records</th>
+                    @* <th class="text-end">Records</th> *@
                 </tr>
             </thead>
             <tbody>
+                <tr class="table-light fw-bold">
+                    <td>Total</td>
+                    <td class="text-end">@Model.TopLocations.Sum(l => l.Employees)</td>
+                    <td class="text-end">@Model.TopLocations.Sum(l => l.AbsenceDays)</td>
+                    @* <td class="text-end">@Model.TopLocations.Sum(l => l.Records)</td> *@
+                </tr>
                 @foreach (var loc in Model.TopLocations)
                 {
                     <tr>
                         <td>@loc.LocationName</td>
                         <td class="text-end">@loc.Employees</td>
                         <td class="text-end">@loc.AbsenceDays</td>
-                        <td class="text-end">@loc.Records</td>
+                        @* <td class="text-end">@loc.Records</td> *@
                     </tr>
                 }
             </tbody>
@@ -182,37 +265,99 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/tom-select@2.3.1/dist/css/tom-select.bootstrap5.min.css" />
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/tom-select@2.3.1/dist/js/tom-select.complete.min.js"></script>
+    <style>
+        .location-picker .ts-control {
+            /* height: 38px;
+            overflow-y: auto; */
+            /* flex-wrap: nowrap; */
+            align-items: center;
+        } 
+        .location-picker .ts-dropdown-content {
+            max-height: 200px;
+            overflow-y: auto;
+        }
+    </style>
     <script>
         const filterForm = document.getElementById('filterForm');
         const rangeRow = document.getElementById('rangeRow');
         const dateFrom = document.getElementById('dateFrom');
         const dateTo = document.getElementById('dateTo');
 
-        document.querySelectorAll('#filterForm select').forEach(function (s) {
-            new TomSelect(s, {
+        function initSelect(el, opts) {
+            return new TomSelect(el, Object.assign({
                 allowEmptyOption: true,
-                placeholder: 'Search or select',
-                onChange: function (value) {
-                    if (s.id !== 'dateFilter') {
-                        filterForm.submit();
-                        return;
-                    }
-                    if (value === '__custom__') {
-                        rangeRow.hidden = false;
-                        dateFrom.focus();
-                        return;
-                    }
-                    rangeRow.hidden = true;
-                    if (value === '') {
-                        dateFrom.value = '';
-                        dateTo.value = '';
-                    } else {
-                        dateFrom.value = value;
-                        dateTo.value = value;
-                    }
-                    filterForm.submit();
+                placeholder: 'Search or select'
+            }, opts || {}));
+        }
+
+        initSelect(document.getElementById('dateFilter'), {
+            onChange: function (value) {
+                if (value === '__custom__') {
+                    rangeRow.hidden = false;
+                    dateFrom.focus();
+                    return;
                 }
-            });
+                rangeRow.hidden = true;
+                if (value === '') {
+                    dateFrom.value = '';
+                    dateTo.value = '';
+                } else {
+                    dateFrom.value = value;
+                    dateTo.value = value;
+                }
+                filterForm.submit();
+            }
+        });
+
+        const locationSelect = initSelect(document.getElementById('locationFilter'), {
+            plugins: {
+                remove_button:{
+                    title:'Remove this item',
+                }
+            },
+            multiple: true,
+            allowEmptyOption: false,
+            placeholder: 'Select locations...',
+            onChange: function () { filterForm.submit(); },
+            render: {
+                option: function (data, escape) {
+                    var checked = this.items.indexOf(data.value) > -1 ? 'checked' : '';
+                    return '<div class="d-flex align-items-center gap-2">' +
+                        '<input type="checkbox" class="form-check-input" ' + checked + '>' +
+                        '<span>' + escape(data.text) + '</span></div>';
+                }
+            }
+        });
+        locationSelect.wrapper.classList.add('location-picker');
+
+        document.getElementById('selectAllLoc').addEventListener('click', function () {
+            locationSelect.setValue(Object.keys(locationSelect.options));
+        });
+
+        document.getElementById('unselectAllLoc').addEventListener('click', function () {
+            locationSelect.clear();
+        });
+
+        initSelect(document.getElementById('employeeFilter'), {
+            onChange: function () { filterForm.submit(); }
+        });
+
+        initSelect(document.getElementById('unitFilter'), {
+            onChange: function () { filterForm.submit(); }
+        });
+
+        initSelect(document.getElementById('organizationFilter'), {
+            onChange: function () { filterForm.submit(); }
+        });
+
+        initSelect(document.getElementById('divisionFilter'), {
+            onChange: function () { filterForm.submit(); }
+        });
+
+        document.getElementById('exportBtn').addEventListener('click', function () {
+            const params = new URLSearchParams(new FormData(filterForm));
+            params.delete('dateSelect');
+            window.location.href = '@Url.Action("ExportLocationSummary")' + '?' + params.toString();
         });
     </script>
     <script>
@@ -288,6 +433,64 @@
                 responsive: true,
                 indexAxis: 'y',
                 plugins: { legend: { display: false } }
+            }
+        });
+
+        const empLocLabels = @Html.Raw(Json.Serialize(Model.AbsencesByEmployeeLocation.Select(x => x.Label)));
+        const empLocValues = @Html.Raw(Json.Serialize(Model.AbsencesByEmployeeLocation.Select(x => x.Values)));
+        const empLocCategories = @Html.Raw(Json.Serialize(Model.EmployeeLocationCategories));
+
+        const empLocDatasets = empLocCategories.map(function (cat, i) {
+            return {
+                label: cat,
+                backgroundColor: palette[i % palette.length],
+                data: empLocValues.map(function (d) { return d[cat] || 0; })
+            };
+        });
+
+        makeChart('byEmpLocChart', {
+            type: 'bar',
+            data: {
+                labels: empLocLabels,
+                datasets: empLocDatasets
+            },
+            options: {
+                responsive: true,
+                indexAxis: 'y',
+                scales: {
+                    x: { stacked: true },
+                    y: { stacked: true }
+                },
+                plugins: {
+                    legend: { position: 'top' },
+                    tooltip: {
+                        callbacks: {
+                            label: function (ctx) {
+                                return ctx.dataset.label + ': ' + ctx.parsed.x;
+                            }
+                        }
+                    }
+                }
+            }
+        });
+
+        makeChart('byLocEmpChart', {
+            type: 'bar',
+            data: {
+                labels: @Html.Raw(Json.Serialize(Model.TopLocationsByEmployees.Select(x => x.Label))),
+                datasets: [{
+                    label: 'Employee(s)',
+                    data: @Html.Raw(Json.Serialize(Model.TopLocationsByEmployees.Select(x => x.Value))),
+                    backgroundColor: palette.slice(0, @Model.TopLocationsByEmployees.Count),
+                    borderColor: '#fff',
+                    borderWidth: 1
+                }]
+            },
+            options: {
+                responsive: true,
+                plugins: {
+                    legend: { position: 'right' }
+                }
             }
         });
     </script>

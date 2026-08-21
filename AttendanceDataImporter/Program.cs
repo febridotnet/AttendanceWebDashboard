@@ -34,6 +34,9 @@ int cEmp = col("EmpName");
 int cEmail = col("Email");
 int cLocId = col("LocationID");
 int cLocName = col("LocationName");
+int cUnit = col("Unit");
+int cOrg = col("Organization");
+int cDiv = col("Division");
 int cMonth = col("Month");
 int cYear = col("Year");
 int cCount = col("Count");
@@ -48,6 +51,7 @@ int cThirdDate = col("ThirdNotifDate");
 int cPower = col("__PowerAppsId__");
 
 var records = new List<(string Key, string Emp, string? Email, int? LocId, string Loc,
+                         string? Unit, string? Org, string? Div,
                          int Month, int Year, int Count, string? Detail,
                          bool EmailSent, int First, string? FirstDate,
                          int Second, string? SecondDate, int Third, string? ThirdDate, string? Power)>();
@@ -69,6 +73,9 @@ for (int r = headerRow + 1; r <= lastRow; r++)
         NullIfEmpty(ws.Cell(r, cEmail).GetString()),
         locId,
         ws.Cell(r, cLocName).GetString().Trim(),
+        NullIfEmpty(ws.Cell(r, cUnit).GetString()),
+        NullIfEmpty(ws.Cell(r, cOrg).GetString()),
+        NullIfEmpty(ws.Cell(r, cDiv).GetString()),
         (int)ws.Cell(r, cMonth).GetDouble(),
         (int)ws.Cell(r, cYear).GetDouble(),
         (int)ws.Cell(r, cCount).GetDouble(),
@@ -101,10 +108,12 @@ Console.WriteLine("Schema applied.");
 
 const string insertRecord = @"
 INSERT INTO dbo.AttendanceRecords
-(RecordKey, EmpName, Email, LocationID, LocationName, [Month], [Year], AbsenceCount,
+(RecordKey, EmpName, Email, LocationID, LocationName, Unit, Organization, Division,
+ [Month], [Year], AbsenceCount,
  DetailDate, IsEmailSent, FirstNotif, FirstNotifDate, SecondNotif, SecondNotifDate,
  ThirdNotif, ThirdNotifDate, PowerAppsId)
-VALUES (@Key, @Emp, @Email, @LocId, @Loc, @Month, @Year, @Count,
+VALUES (@Key, @Emp, @Email, @LocId, @Loc, @Unit, @Org, @Div,
+ @Month, @Year, @Count,
  @Detail, @EmailSent, @First, @FirstDate, @Second, @SecondDate,
  @Third, @ThirdDate, @Power)";
 
@@ -119,6 +128,9 @@ foreach (var rec in records)
     cmd.Parameters.AddWithValue("@Email", (object?)rec.Email ?? DBNull.Value);
     cmd.Parameters.AddWithValue("@LocId", (object?)rec.LocId ?? DBNull.Value);
     cmd.Parameters.AddWithValue("@Loc", rec.Loc);
+    cmd.Parameters.AddWithValue("@Unit", (object?)rec.Unit ?? DBNull.Value);
+    cmd.Parameters.AddWithValue("@Org", (object?)rec.Org ?? DBNull.Value);
+    cmd.Parameters.AddWithValue("@Div", (object?)rec.Div ?? DBNull.Value);
     cmd.Parameters.AddWithValue("@Month", rec.Month);
     cmd.Parameters.AddWithValue("@Year", rec.Year);
     cmd.Parameters.AddWithValue("@Count", rec.Count);
@@ -145,8 +157,8 @@ tx.Commit();
 Console.WriteLine($"Inserted {inserted} attendance records ({skipped} duplicates skipped).");
 
 const string insertDate = @"
-INSERT INTO dbo.AbsenceDates (RecordKey, AbsenceDate, EmpName, LocationName)
-VALUES (@Key, @Date, @Emp, @Loc)";
+INSERT INTO dbo.AbsenceDates (RecordKey, AbsenceDate, EmpName, LocationName, Unit, Organization, Division)
+VALUES (@Key, @Date, @Emp, @Loc, @Unit, @Org, @Div)";
 
 using var tx2 = conn.BeginTransaction();
 int dateRows = 0;
@@ -163,6 +175,9 @@ foreach (var rec in records)
         cmd.Parameters.AddWithValue("@Date", date);
         cmd.Parameters.AddWithValue("@Emp", rec.Emp);
         cmd.Parameters.AddWithValue("@Loc", rec.Loc);
+        cmd.Parameters.AddWithValue("@Unit", (object?)rec.Unit ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@Org", (object?)rec.Org ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@Div", (object?)rec.Div ?? DBNull.Value);
         cmd.ExecuteNonQuery();
         dateRows++;
     }

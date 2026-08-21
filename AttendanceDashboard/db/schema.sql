@@ -19,7 +19,10 @@ CREATE TABLE dbo.AbsenceDates
     RecordKey    NVARCHAR(60) NOT NULL,
     AbsenceDate  DATE         NOT NULL,
     EmpName      NVARCHAR(200) NOT NULL,
-    LocationName NVARCHAR(200) NOT NULL
+    LocationName NVARCHAR(200) NOT NULL,
+    Unit         NVARCHAR(200) NULL,
+    Organization NVARCHAR(200) NULL,
+    Division     NVARCHAR(200) NULL
 );
 CREATE INDEX IX_AbsenceDates_Date ON dbo.AbsenceDates(AbsenceDate);
 
@@ -31,6 +34,9 @@ CREATE TABLE dbo.AttendanceRecords
     Email            NVARCHAR(200) NULL,
     LocationID       INT           NULL,
     LocationName     NVARCHAR(200) NOT NULL,
+    Unit             NVARCHAR(200) NULL,
+    Organization     NVARCHAR(200) NULL,
+    Division         NVARCHAR(200) NULL,
     [Month]          INT           NOT NULL,
     [Year]           INT           NOT NULL,
     AbsenceCount     INT           NOT NULL,
