@@ -26,6 +26,7 @@ public class AttendanceService
             Location = filter.Location,
             Employee = filter.Employee,
             Unit = filter.Unit,
+            Position = filter.Position,
             Organization = filter.Organization,
             Division = filter.Division
         };
@@ -37,6 +38,7 @@ public class AttendanceService
         vm.AvailableLocations = QueryStrings(conn, "SELECT DISTINCT LocationName FROM dbo.AttendanceRecords ORDER BY LocationName");
         vm.AvailableEmployees = QueryStrings(conn, "SELECT DISTINCT EmpName FROM dbo.AttendanceRecords ORDER BY EmpName");
         vm.AvailableUnits = QueryStrings(conn, "SELECT DISTINCT Unit FROM dbo.AbsenceDates WHERE Unit IS NOT NULL AND Unit <> '' ORDER BY Unit");
+        vm.AvailablePositions = QueryStrings(conn, "SELECT DISTINCT Position FROM dbo.AbsenceDates WHERE Position IS NOT NULL AND Position <> '' ORDER BY Position");
         vm.AvailableOrganizations = QueryStrings(conn, "SELECT DISTINCT Organization FROM dbo.AbsenceDates WHERE Organization IS NOT NULL AND Organization <> '' ORDER BY Organization");
         vm.AvailableDivisions = QueryStrings(conn, "SELECT DISTINCT Division FROM dbo.AbsenceDates WHERE Division IS NOT NULL AND Division <> '' ORDER BY Division");
 
@@ -86,13 +88,13 @@ public class AttendanceService
             ORDER BY MIN(DATEPART(weekday, AbsenceDate))", parameters);
 
         vm.AbsencesByLocation = QueryList(conn, $@"
-            SELECT TOP 15 LocationName AS Label, COUNT(*) AS N
+            SELECT TOP 10 LocationName AS Label, COUNT(*) AS N
             FROM dbo.AbsenceDates{where}
             GROUP BY LocationName
             ORDER BY COUNT(*) DESC", parameters);
 
         vm.AbsencesByEmployee = QueryList(conn, $@"
-            SELECT TOP 15 EmpName AS Label, COUNT(*) AS N
+            SELECT TOP 10 EmpName AS Label, COUNT(*) AS N
             FROM dbo.AbsenceDates{where}
             GROUP BY EmpName
             ORDER BY COUNT(*) DESC", parameters);
@@ -101,9 +103,325 @@ public class AttendanceService
 
         var empLocRows = QueryEmployeeLocations(conn, where, parameters);
         (vm.AbsencesByEmployeeLocation, vm.EmployeeLocationCategories) = BuildEmployeeLocationSeries(empLocRows, 10);
-        vm.TopLocationsByEmployees = TopLocationsByEmployees(empLocRows);
+        vm.TopLocationsByEmployees = QueryList(conn, $@"
+            SELECT TOP 10 LocationName AS Label, COUNT(DISTINCT EmpName) AS N
+            FROM dbo.AbsenceDates{where}
+            GROUP BY LocationName
+            ORDER BY COUNT(DISTINCT EmpName) DESC", parameters);
+
+        var empMonthYear = filter.DateFrom?.Year ?? filter.DateTo?.Year ?? vm.Year;
+        var (empMonthWhere, empMonthParams) = BuildFilter(new DashboardFilter
+        {
+            Location = filter.Location,
+            Employee = filter.Employee,
+            Unit = filter.Unit,
+            Position = filter.Position,
+            Organization = filter.Organization,
+            Division = filter.Division
+        });
+        var yearParam = new SqlParameter("@Year", empMonthYear);
+        empMonthParams.Add(yearParam);
+        var empMonthWhereYear = empMonthWhere.Length > 0
+            ? empMonthWhere + $" AND YEAR(AbsenceDate) = @Year"
+            : $" WHERE YEAR(AbsenceDate) = @Year";
+        vm.EmployeesByMonth = FillMonthlySeries(
+            QueryList(conn, $@"
+                SELECT FORMAT(AbsenceDate, 'yyyy-MM') AS Label, COUNT(DISTINCT EmpName) AS N
+                FROM dbo.AbsenceDates{empMonthWhereYear}
+                GROUP BY FORMAT(AbsenceDate, 'yyyy-MM')
+                ORDER BY FORMAT(AbsenceDate, 'yyyy-MM')", empMonthParams),
+            empMonthYear);
 
         return vm;
+    }
+
+    public PagedResult<EmployeeNotifDetail> GetEmployeeList(DashboardFilter filter, int page, int pageSize)
+    {
+        filter ??= new DashboardFilter();
+        filter.Location = (filter.Location ?? new()).Where(l => !string.IsNullOrWhiteSpace(l)).ToList();
+
+        using var conn = new SqlConnection(_connectionString);
+        conn.Open();
+
+        var (where, parameters) = BuildFilter(filter);
+
+        int totalCount;
+        using (var countCmd = new SqlCommand($@"
+            SELECT COUNT(*)
+            FROM (SELECT DISTINCT EmpName FROM dbo.AbsenceDates{where}) AS t", conn))
+        {
+            countCmd.Parameters.AddRange(CloneParameters(parameters));
+            totalCount = (int)countCmd.ExecuteScalar();
+        }
+
+        var offset = (page - 1) * pageSize;
+        using var cmd = new SqlCommand($@"
+            SELECT NIK, EmpName, LocationName, Unit, Position, Organization, Division, COUNT(*) AS AbsenceDays
+            FROM dbo.AbsenceDates{where}
+            GROUP BY NIK, EmpName, LocationName, Unit, Position, Organization, Division
+            ORDER BY EmpName
+            OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY", conn);
+        cmd.Parameters.AddRange(CloneParameters(parameters));
+        cmd.Parameters.AddWithValue("@Offset", offset);
+        cmd.Parameters.AddWithValue("@PageSize", pageSize);
+        using var reader = cmd.ExecuteReader();
+        var items = new List<EmployeeNotifDetail>();
+        while (reader.Read())
+        {
+            items.Add(new EmployeeNotifDetail
+            {
+                Nik = reader.IsDBNull(0) ? null : reader.GetString(0),
+                EmpName = reader.GetString(1),
+                LocationName = reader.GetString(2),
+                Unit = reader.IsDBNull(3) ? null : reader.GetString(3),
+                Position = reader.IsDBNull(4) ? null : reader.GetString(4),
+                Organization = reader.IsDBNull(5) ? null : reader.GetString(5),
+                Division = reader.IsDBNull(6) ? null : reader.GetString(6),
+                TotalAbsenceDays = reader.GetInt32(7)
+            });
+        }
+
+        return new PagedResult<EmployeeNotifDetail>
+        {
+            Items = items,
+            TotalCount = totalCount,
+            Page = page,
+            PageSize = pageSize
+        };
+    }
+
+    public NotificationReportViewModel GetNotificationReport(DashboardFilter? filter)
+    {
+        filter ??= new DashboardFilter();
+        filter.Location = (filter.Location ?? new()).Where(l => !string.IsNullOrWhiteSpace(l)).ToList();
+        var vm = new NotificationReportViewModel
+        {
+            DateFrom = filter.DateFrom,
+            DateTo = filter.DateTo,
+            Location = filter.Location,
+            Employee = filter.Employee,
+            Unit = filter.Unit,
+            Position = filter.Position,
+            Organization = filter.Organization,
+            Division = filter.Division
+        };
+
+        using var conn = new SqlConnection(_connectionString);
+        conn.Open();
+
+        vm.AvailableDates = QueryDates(conn);
+        vm.AvailableLocations = QueryStrings(conn, "SELECT DISTINCT LocationName FROM dbo.AttendanceRecords ORDER BY LocationName");
+        vm.AvailableEmployees = QueryStrings(conn, "SELECT DISTINCT EmpName FROM dbo.AttendanceRecords ORDER BY EmpName");
+        vm.AvailableUnits = QueryStrings(conn, "SELECT DISTINCT Unit FROM dbo.AbsenceDates WHERE Unit IS NOT NULL AND Unit <> '' ORDER BY Unit");
+        vm.AvailablePositions = QueryStrings(conn, "SELECT DISTINCT Position FROM dbo.AbsenceDates WHERE Position IS NOT NULL AND Position <> '' ORDER BY Position");
+        vm.AvailableOrganizations = QueryStrings(conn, "SELECT DISTINCT Organization FROM dbo.AbsenceDates WHERE Organization IS NOT NULL AND Organization <> '' ORDER BY Organization");
+        vm.AvailableDivisions = QueryStrings(conn, "SELECT DISTINCT Division FROM dbo.AbsenceDates WHERE Division IS NOT NULL AND Division <> '' ORDER BY Division");
+
+        var (where, parameters) = BuildFilterForAttendanceRecords(filter);
+
+        using (var cmd = new SqlCommand($@"
+            SELECT
+                COUNT(DISTINCT CASE WHEN FirstNotif = 1 THEN ar.EmpName END) AS PanggilanI,
+                COUNT(DISTINCT CASE WHEN SecondNotif = 1 THEN ar.EmpName END) AS PanggilanII,
+                COUNT(DISTINCT CASE WHEN ThirdNotif = 1 THEN ar.EmpName END) AS Diskualifikasi
+            FROM dbo.AttendanceRecords ar
+            INNER JOIN dbo.AbsenceDates ad ON ar.RecordKey = ad.RecordKey
+            {where}", conn))
+        {
+            cmd.Parameters.AddRange(CloneParameters(parameters));
+            using var reader = cmd.ExecuteReader();
+            if (reader.Read())
+            {
+                vm.PanggilanI = reader.IsDBNull(0) ? 0 : reader.GetInt32(0);
+                vm.PanggilanII = reader.IsDBNull(1) ? 0 : reader.GetInt32(1);
+                vm.Diskualifikasi = reader.IsDBNull(2) ? 0 : reader.GetInt32(2);
+            }
+        }
+
+        return vm;
+    }
+
+    public List<EmployeeNotifDetail> GetEmployeeNotifDetail(DashboardFilter filter, string notifType)
+    {
+        filter ??= new DashboardFilter();
+        filter.Location = (filter.Location ?? new()).Where(l => !string.IsNullOrWhiteSpace(l)).ToList();
+
+        using var conn = new SqlConnection(_connectionString);
+        conn.Open();
+
+        var (where, parameters) = BuildFilterForAttendanceRecords(filter);
+
+        var notifColumn = notifType switch
+        {
+            "second" => "ar.SecondNotif",
+            "third" => "ar.ThirdNotif",
+            _ => "ar.FirstNotif"
+        };
+
+        var extraWhere = where.Length > 0 ? where[" WHERE ".Length..] : "";
+        var fullWhere = extraWhere.Length > 0
+            ? $" WHERE {notifColumn} = 1 AND {extraWhere}"
+            : $" WHERE {notifColumn} = 1";
+
+        using var cmd = new SqlCommand($@"
+            SELECT DISTINCT TOP 50 ad.NIK,
+                   ar.EmpName,
+                   ad.LocationName,
+                   ad.Unit,
+                   ad.Position,
+                   ad.Organization,
+                   ad.Division
+            FROM dbo.AttendanceRecords ar
+            INNER JOIN dbo.AbsenceDates ad ON ar.RecordKey = ad.RecordKey
+            {fullWhere}", conn);
+
+        if (parameters.Count > 0)
+            cmd.Parameters.AddRange(CloneParameters(parameters));
+
+        using var reader = cmd.ExecuteReader();
+        var result = new List<EmployeeNotifDetail>();
+        while (reader.Read())
+        {
+            result.Add(new EmployeeNotifDetail
+            {
+                Nik = reader.IsDBNull(0) ? "" : reader.GetString(0),
+                EmpName = reader.GetString(1),
+                LocationName = reader.IsDBNull(2) ? "" : reader.GetString(2),
+                Unit = reader.IsDBNull(3) ? "" : reader.GetString(3),
+                Position = reader.IsDBNull(4) ? "" : reader.GetString(4),
+                Organization = reader.IsDBNull(5) ? "" : reader.GetString(5),
+                Division = reader.IsDBNull(6) ? "" : reader.GetString(6)
+            });
+        }
+
+        return result;
+    }
+
+    public EmployeeAbsenceDetailViewModel GetEmployeeAbsenceDetail(DashboardFilter filter, string empName)
+    {
+        filter ??= new DashboardFilter();
+        filter.Location = (filter.Location ?? new()).Where(l => !string.IsNullOrWhiteSpace(l)).ToList();
+
+        using var conn = new SqlConnection(_connectionString);
+        conn.Open();
+
+        var (where, parameters) = BuildFilter(filter);
+
+        var empWhere = string.IsNullOrEmpty(where)
+            ? " WHERE EmpName = @Emp"
+            : $" AND EmpName = @Emp";
+
+        var vm = new EmployeeAbsenceDetailViewModel
+        {
+            EmpName = empName ?? "",
+            DateFrom = filter.DateFrom,
+            DateTo = filter.DateTo,
+            Location = filter.Location
+        };
+
+        using (var cmd = new SqlCommand($@"
+            SELECT COUNT(*)
+            FROM dbo.AbsenceDates{where}{empWhere}", conn))
+        {
+            cmd.Parameters.AddRange(CloneParameters(parameters));
+            cmd.Parameters.AddWithValue("@Emp", empName ?? "");
+            vm.TotalAbsenceDays = (int)cmd.ExecuteScalar();
+        }
+
+        using (var cmd = new SqlCommand($@"
+            SELECT NIK, AbsenceDate, LocationName, Unit, Position, Organization, Division
+            FROM dbo.AbsenceDates{where}{empWhere}
+            ORDER BY AbsenceDate", conn))
+        {
+            cmd.Parameters.AddRange(CloneParameters(parameters));
+            cmd.Parameters.AddWithValue("@Emp", empName ?? "");
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                vm.Absences.Add(new EmployeeAbsenceDetail
+                {
+                    Nik = reader.IsDBNull(0) ? null : reader.GetString(0),
+                    EmpName = empName ?? "",
+                    AbsenceDate = reader.GetFieldValue<DateOnly>(1),
+                    LocationName = reader.GetString(2),
+                    Unit = reader.IsDBNull(3) ? null : reader.GetString(3),
+                    Position = reader.IsDBNull(4) ? null : reader.GetString(4),
+                    Organization = reader.IsDBNull(5) ? null : reader.GetString(5),
+                    Division = reader.IsDBNull(6) ? null : reader.GetString(6)
+                });
+            }
+        }
+
+        return vm;
+    }
+
+    private static (string Where, List<SqlParameter> Parameters) BuildFilterForAttendanceRecords(DashboardFilter filter)
+    {
+        var conditions = new List<string>();
+        var parameters = new List<SqlParameter>();
+
+        if (filter.DateFrom.HasValue)
+        {
+            conditions.Add("ad.AbsenceDate >= @DateFrom");
+            parameters.Add(new SqlParameter("@DateFrom", SqlDbType.Date)
+            {
+                Value = filter.DateFrom.Value.ToDateTime(TimeOnly.MinValue)
+            });
+        }
+
+        if (filter.DateTo.HasValue)
+        {
+            conditions.Add("ad.AbsenceDate <= @DateTo");
+            parameters.Add(new SqlParameter("@DateTo", SqlDbType.Date)
+            {
+                Value = filter.DateTo.Value.ToDateTime(TimeOnly.MinValue)
+            });
+        }
+
+        if (filter.Location is { Count: > 0 })
+        {
+            var placeholders = new List<string>();
+            for (int i = 0; i < filter.Location.Count; i++)
+            {
+                var name = $"@Loc{i}";
+                placeholders.Add(name);
+                parameters.Add(new SqlParameter(name, SqlDbType.NVarChar, 200) { Value = filter.Location[i] });
+            }
+            conditions.Add($"ad.LocationName IN ({string.Join(", ", placeholders)})");
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.Employee))
+        {
+            conditions.Add("ad.EmpName = @Emp");
+            parameters.Add(new SqlParameter("@Emp", SqlDbType.NVarChar, 200) { Value = filter.Employee });
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.Unit))
+        {
+            conditions.Add("ad.Unit = @Unit");
+            parameters.Add(new SqlParameter("@Unit", SqlDbType.NVarChar, 200) { Value = filter.Unit });
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.Position))
+        {
+            conditions.Add("ad.Position = @Position");
+            parameters.Add(new SqlParameter("@Position", SqlDbType.NVarChar, 200) { Value = filter.Position });
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.Organization))
+        {
+            conditions.Add("ad.Organization = @Organization");
+            parameters.Add(new SqlParameter("@Organization", SqlDbType.NVarChar, 200) { Value = filter.Organization });
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.Division))
+        {
+            conditions.Add("ad.Division = @Division");
+            parameters.Add(new SqlParameter("@Division", SqlDbType.NVarChar, 200) { Value = filter.Division });
+        }
+
+        var where = conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : "";
+        return (where, parameters);
     }
 
     private static (string Where, List<SqlParameter> Parameters) BuildFilter(DashboardFilter filter)
@@ -153,6 +471,12 @@ public class AttendanceService
             parameters.Add(new SqlParameter("@Unit", SqlDbType.NVarChar, 200) { Value = filter.Unit });
         }
 
+        if (!string.IsNullOrWhiteSpace(filter.Position))
+        {
+            conditions.Add("Position = @Position");
+            parameters.Add(new SqlParameter("@Position", SqlDbType.NVarChar, 200) { Value = filter.Position });
+        }
+
         if (!string.IsNullOrWhiteSpace(filter.Organization))
         {
             conditions.Add("Organization = @Organization");
@@ -185,6 +509,23 @@ public class AttendanceService
             {
                 Label = d.ToString("dd MMM"),
                 Value = lookup.TryGetValue(d, out var value) ? value : 0
+            });
+        }
+        return result;
+    }
+
+    private static List<ChartSeries> FillMonthlySeries(List<ChartSeries> monthly, int year)
+    {
+        var lookup = monthly.ToDictionary(x => x.Label, x => x.Value);
+
+        var result = new List<ChartSeries>();
+        for (int m = 1; m <= 12; m++)
+        {
+            var key = $"{year}-{m:D2}";
+            result.Add(new ChartSeries
+            {
+                Label = new DateTime(year, m, 1).ToString("MMM yyyy"),
+                Value = lookup.TryGetValue(key, out var value) ? value : 0
             });
         }
         return result;
@@ -294,16 +635,6 @@ public class AttendanceService
         }
 
         return (series, categories);
-    }
-
-    private static List<ChartSeries> TopLocationsByEmployees(List<(string Employee, string Location, int Count)> rows)
-    {
-        return rows
-            .GroupBy(x => x.Location)
-            .Select(g => new ChartSeries { Label = g.Key, Value = g.Select(x => x.Employee).Distinct().Count() })
-            .OrderByDescending(x => x.Value)
-            .Take(15)
-            .ToList();
     }
 
     private static List<DateOnly> QueryDates(SqlConnection conn)

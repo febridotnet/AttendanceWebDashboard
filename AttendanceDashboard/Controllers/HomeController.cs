@@ -16,22 +16,24 @@ public class HomeController : Controller
         _attendanceService = attendanceService;
     }
 
-    public IActionResult Index(DateOnly? dateFrom, DateOnly? dateTo, List<string>? location, string? employee, string? unit, string? organization, string? division)
+    public IActionResult Index(DateOnly? dateFrom, DateOnly? dateTo, List<string>? location, string? employee, string? unit, string? position, string? organization, string? division)
     {
+        var today = DateOnly.FromDateTime(DateTime.Today.AddDays(-2));
         var vm = _attendanceService.GetDashboard(new DashboardFilter
         {
-            DateFrom = dateFrom,
-            DateTo = dateTo,
+            DateFrom = dateFrom ?? today,
+            DateTo = dateTo ?? today,
             Location = location ?? new(),
             Employee = employee,
             Unit = unit,
+            Position = position,
             Organization = organization,
             Division = division
         });
         return View(vm);
     }
 
-    public IActionResult ExportLocationSummary(DateOnly? dateFrom, DateOnly? dateTo, List<string>? location, string? employee, string? unit, string? organization, string? division)
+    public IActionResult ExportLocationSummary(DateOnly? dateFrom, DateOnly? dateTo, List<string>? location, string? employee, string? unit, string? position, string? organization, string? division)
     {
         var vm = _attendanceService.GetDashboard(new DashboardFilter
         {
@@ -40,6 +42,7 @@ public class HomeController : Controller
             Location = location ?? new(),
             Employee = employee,
             Unit = unit,
+            Position = position,
             Organization = organization,
             Division = division
         });
@@ -87,5 +90,177 @@ public class HomeController : Controller
     public IActionResult Error()
     {
         return View(new ErrorViewModel { RequestId = Activity.Current?.Id ?? HttpContext.TraceIdentifier });
+    }
+
+    public IActionResult NotificationReport(DateOnly? dateFrom, DateOnly? dateTo, List<string>? location, string? employee, string? unit, string? position, string? organization, string? division)
+    {
+        var vm = _attendanceService.GetNotificationReport(new DashboardFilter
+        {
+            DateFrom = dateFrom,
+            DateTo = dateTo,
+            Location = location ?? new(),
+            Employee = employee,
+            Unit = unit,
+            Position = position,
+            Organization = organization,
+            Division = division
+        });
+        return View(vm);
+    }
+
+    public IActionResult EmployeeNotifDetail(DateOnly? dateFrom, DateOnly? dateTo, List<string>? location, string? employee, string? unit, string? position, string? organization, string? division, string? notifType)
+    {
+        var filter = new DashboardFilter
+        {
+            DateFrom = dateFrom,
+            DateTo = dateTo,
+            Location = location ?? new(),
+            Employee = employee,
+            Unit = unit,
+            Position = position,
+            Organization = organization,
+            Division = division
+        };
+
+        ViewBag.NotifType = notifType ?? "first";
+        var vm = _attendanceService.GetEmployeeNotifDetail(filter, notifType ?? "first");
+        return View(vm);
+    }
+
+    public IActionResult EmployeeAbsenceDetail(DateOnly? dateFrom, DateOnly? dateTo, List<string>? location, string? empName, string? unit, string? position, string? organization, string? division)
+    {
+        var filter = new DashboardFilter
+        {
+            DateFrom = dateFrom,
+            DateTo = dateTo,
+            Location = location ?? new(),
+            Unit = unit,
+            Position = position,
+            Organization = organization,
+            Division = division
+        };
+
+        var vm = _attendanceService.GetEmployeeAbsenceDetail(filter, empName ?? "");
+        return View(vm);
+    }
+
+    public IActionResult EmployeeList(DateOnly? dateFrom, DateOnly? dateTo, List<string>? location, string? unit, string? position, string? organization, string? division, int page = 1)
+    {
+        var vm = _attendanceService.GetEmployeeList(new DashboardFilter
+        {
+            DateFrom = dateFrom,
+            DateTo = dateTo,
+            Location = location ?? new(),
+            Unit = unit,
+            Position = position,
+            Organization = organization,
+            Division = division
+        }, page, 10);
+        return View(vm);
+    }
+
+    public IActionResult ExportEmployeeList(DateOnly? dateFrom, DateOnly? dateTo, List<string>? location, string? unit, string? position, string? organization, string? division)
+    {
+        var vm = _attendanceService.GetEmployeeList(new DashboardFilter
+        {
+            DateFrom = dateFrom,
+            DateTo = dateTo,
+            Location = location ?? new(),
+            Unit = unit,
+            Position = position,
+            Organization = organization,
+            Division = division
+        }, 1, int.MaxValue);
+
+        using var wb = new ClosedXML.Excel.XLWorkbook();
+        var ws = wb.Worksheets.Add("Employee List");
+
+        string dateLabel;
+        if (dateFrom.HasValue && dateTo.HasValue)
+            dateLabel = dateFrom.Value == dateTo.Value
+                ? dateFrom.Value.ToString("dd MMM yyyy")
+                : dateFrom.Value.ToString("dd MMM yyyy") + " - " + dateTo.Value.ToString("dd MMM yyyy");
+        else if (dateFrom.HasValue)
+            dateLabel = dateFrom.Value.ToString("dd MMM yyyy") + " onwards";
+        else if (dateTo.HasValue)
+            dateLabel = "until " + dateTo.Value.ToString("dd MMM yyyy");
+        else
+            dateLabel = "All dates";
+
+        ws.Cell(1, 1).Value = $"List Absence Employee on {dateLabel}";
+        ws.Range(1, 1, 1, 9).Merge();
+        ws.Range(1, 1, 1, 9).Style.Font.Bold = true;
+        ws.Range(1, 1, 1, 9).Style.Font.FontSize = 14;
+        ws.Range(1, 1, 1, 9).Style.Alignment.Horizontal = ClosedXML.Excel.XLAlignmentHorizontalValues.Center;
+
+        ws.Cell(3, 1).Value = "#";
+        ws.Cell(3, 2).Value = "NIK";
+        ws.Cell(3, 3).Value = "Employee Name";
+        ws.Cell(3, 4).Value = "Location";
+        ws.Cell(3, 5).Value = "Unit";
+        ws.Cell(3, 6).Value = "Position";
+        ws.Cell(3, 7).Value = "Organization";
+        ws.Cell(3, 8).Value = "Division";
+        ws.Cell(3, 9).Value = "Absence Days";
+
+        int row = 4;
+        foreach (var (item, idx) in vm.Items.Select((item, idx) => (item, idx)))
+        {
+            ws.Cell(row, 1).Value = idx + 1;
+            ws.Cell(row, 2).Value = item.Nik ?? "";
+            ws.Cell(row, 3).Value = item.EmpName;
+            ws.Cell(row, 4).Value = item.LocationName;
+            ws.Cell(row, 5).Value = item.Unit ?? "";
+            ws.Cell(row, 6).Value = item.Position ?? "";
+            ws.Cell(row, 7).Value = item.Organization ?? "";
+            ws.Cell(row, 8).Value = item.Division ?? "";
+            ws.Cell(row, 9).Value = item.TotalAbsenceDays;
+            row++;
+        }
+
+        ws.Range(3, 1, 3, 9).Style.Font.Bold = true;
+        ws.Columns().AdjustToContents();
+
+        using var ms = new MemoryStream();
+        wb.SaveAs(ms);
+        ms.Position = 0;
+        return File(ms.ToArray(),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            $"EmployeeList-{DateTime.Now:yyyyMMdd-HHmmss}.xlsx");
+    }
+
+    public IActionResult ExportNotificationReport(DateOnly? dateFrom, DateOnly? dateTo, List<string>? location, string? employee, string? unit, string? position, string? organization, string? division)
+    {
+        var vm = _attendanceService.GetNotificationReport(new DashboardFilter
+        {
+            DateFrom = dateFrom,
+            DateTo = dateTo,
+            Location = location ?? new(),
+            Employee = employee,
+            Unit = unit,
+            Position = position,
+            Organization = organization,
+            Division = division
+        });
+
+        using var wb = new ClosedXML.Excel.XLWorkbook();
+        var ws = wb.Worksheets.Add("Notification Report");
+
+        ws.Cell(1, 1).Value = "Panggilan I";
+        ws.Cell(1, 2).Value = "Panggilan II";
+        ws.Cell(1, 3).Value = "Diskualifikasi";
+
+        ws.Cell(2, 1).Value = vm.PanggilanI;
+        ws.Cell(2, 2).Value = vm.PanggilanII;
+        ws.Cell(2, 3).Value = vm.Diskualifikasi;
+
+        ws.Columns().AdjustToContents();
+
+        using var ms = new MemoryStream();
+        wb.SaveAs(ms);
+        ms.Position = 0;
+        return File(ms.ToArray(),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            $"NotificationReport-{DateTime.Now:yyyyMMdd-HHmmss}.xlsx");
     }
 }

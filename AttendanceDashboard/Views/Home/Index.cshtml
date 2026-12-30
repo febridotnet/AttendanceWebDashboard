@@ -141,7 +141,7 @@
 
 <div class="row g-3 mb-4">
     <div class="col-md-3">
-        <div class="card text-bg-primary h-100">
+        <div class="card text-bg-success h-100">
             <div class="card-body">
                 <div class="fs-4 fw-bold">@Model.TotalRecords</div>
                 <div class="opacity-75">Attendance Records</div>
@@ -149,7 +149,17 @@
         </div>
     </div>
     <div class="col-md-3">
-        <div class="card text-bg-danger h-100">
+        <a href="@Url.Action("EmployeeList", new { dateFrom = Model.DateFrom?.ToString("yyyy-MM-dd"), dateTo = Model.DateTo?.ToString("yyyy-MM-dd"), location = Model.Location, unit = Model.Unit, organization = Model.Organization, division = Model.Division })" class="text-decoration-none">
+            <div class="card text-bg-danger h-100">
+                <div class="card-body">
+                    <div class="fs-4 fw-bold">@Model.TotalEmployees</div>
+                    <div class="opacity-75">Total Absence Employees</div>
+                </div>
+            </div>
+        </a>
+    </div>
+    <div class="col-md-3">        
+        <div class="card text-bg-warning h-100">
             <div class="card-body">
                 <div class="fs-4 fw-bold">@Model.TotalAbsenceDays</div>
                 <div class="opacity-75">Total Absence Days</div>
@@ -157,15 +167,7 @@
         </div>
     </div>
     <div class="col-md-3">
-        <div class="card text-bg-success h-100">
-            <div class="card-body">
-                <div class="fs-4 fw-bold">@Model.TotalEmployees</div>
-                <div class="opacity-75">Employees</div>
-            </div>
-        </div>
-    </div>
-    <div class="col-md-3">
-        <div class="card text-bg-secondary h-100">
+        <div class="card text-bg-primary h-100">
             <div class="card-body">
                 <div class="fs-4 fw-bold">@Model.TotalLocations</div>
                 <div class="opacity-75">Locations</div>
@@ -193,36 +195,44 @@
     </div>
     <div class="col-lg-6">
         <div class="card h-100">
-            <div class="card-header">Top 15 Locations by Absence Days <span class="badge text-bg-light ms-1">@dateLabel</span></div>
+            <div class="card-header">Top 10 Locations by Employees <span class="badge text-bg-light ms-1">@dateLabel</span></div>
+            <div class="card-body">
+                <canvas id="byLocEmpChart"></canvas>
+            </div>
+        </div>
+    </div>
+    @* <div class="col-lg-6">
+        <div class="card h-100">
+            <div class="card-header">Employees per Month</div>
+            <div class="card-body">
+                <canvas id="byMonthChart"></canvas>
+            </div>
+        </div>
+    </div> *@
+    <div class="col-lg-6">
+        <div class="card h-100">
+            <div class="card-header">Top 10 Locations by Absence Days <span class="badge text-bg-light ms-1">@dateLabel</span></div>
             <div class="card-body">
                 <canvas id="byLocationChart"></canvas>
             </div>
         </div>
     </div>
-    <div class="col-lg-6">
+    <div class="col-lg-12">
         <div class="card h-100">
-            <div class="card-header">Top 15 Employees by Absence Days <span class="badge text-bg-light ms-1">@dateLabel</span></div>
-            <div class="card-body">
+            <div class="card-header">Top 10 Employees by Absence Days <span class="badge text-bg-light ms-1">@dateLabel</span></div>
+            <div class="card-body" style="cursor: pointer;">
                 <canvas id="byEmployeeChart"></canvas>
             </div>
         </div>
     </div>
     @* <div class="col-6">
         <div class="card h-100">
-            <div class="card-header">Top 15 Employees by Location</div>
+            <div class="card-header">Top 10 Employees by Location</div>
             <div class="card-body">
                 <canvas id="byEmpLocChart"></canvas>
             </div>
         </div>
     </div> *@
-    <div class="col-12">
-        <div class="card h-100">
-            <div class="card-header">Top 15 Locations by Employees <span class="badge text-bg-light ms-1">@dateLabel</span></div>
-            <div class="card-body">
-                <canvas id="byLocEmpChart"></canvas>
-            </div>
-        </div>
-    </div>
 </div>
 
 <div class="card mt-4">
@@ -400,21 +410,23 @@
         });
 
         makeChart('byLocationChart', {
-            type: 'pie',
+            type: 'bar',
             data: {
                 labels: @Html.Raw(Json.Serialize(Model.AbsencesByLocation.Select(x => x.Label))),
                 datasets: [{
                     label: 'Absence days',
                     data: @Html.Raw(Json.Serialize(Model.AbsencesByLocation.Select(x => x.Value))),
-                    backgroundColor: palette.slice(0, @Model.AbsencesByLocation.Count),
-                    borderColor: '#fff',
-                    borderWidth: 1
-                }]
+                    borderColor: '#0d6efd',
+                    backgroundColor: 'rgba(0, 0, 255, 1.0)',
+                    // backgroundColor: palette.slice(0, @Model.AbsencesByLocation.Count),
+                    fill: true,
+                    tension: 0.3                }]
             },
             options: {
                 responsive: true,
+                indexAxis: 'x',
                 plugins: {
-                    legend: { position: 'right' }
+                    legend: { display: false, position: 'right' }
                 }
             }
         });
@@ -432,7 +444,28 @@
             options: {
                 responsive: true,
                 indexAxis: 'y',
-                plugins: { legend: { display: false } }
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        callbacks: {
+                            label: function (ctx) {
+                                return ctx.parsed.x + ' day(s) - Click to view details';
+                            }
+                        }
+                    }
+                },
+                onClick: function (evt, elements) {
+                    if (elements.length > 0) {
+                        var idx = elements[0].index;
+                        var empName = this.data.labels[idx];
+                        var params = new URLSearchParams();
+                        params.set('empName', empName);
+        @if (Model.DateFrom.HasValue) { <text>params.set('dateFrom', '@Model.DateFrom.Value.ToString("yyyy-MM-dd")');</text> }
+        @if (Model.DateTo.HasValue) { <text>params.set('dateTo', '@Model.DateTo.Value.ToString("yyyy-MM-dd")');</text> }
+        @foreach (var l in Model.Location) { <text>params.append('location', '@l');</text> }
+                        window.location.href = '@Url.Action("EmployeeAbsenceDetail")' + '?' + params.toString();
+                    }
+                }
             }
         });
 
@@ -490,6 +523,24 @@
                 responsive: true,
                 plugins: {
                     legend: { position: 'right' }
+                }
+            }
+        });
+
+        makeChart('byMonthChart', {
+            type: 'bar',
+            data: {
+                labels: @Html.Raw(Json.Serialize(Model.EmployeesByMonth.Select(x => x.Label))),
+                datasets: [{
+                    label: 'Employee(s)',
+                    data: @Html.Raw(Json.Serialize(Model.EmployeesByMonth.Select(x => x.Value))),
+                    backgroundColor: 'rgba(13,110,253,0.7)'
+                }]
+            },
+            options: {
+                responsive: true,
+                plugins: {
+                    legend: { display: false }
                 }
             }
         });

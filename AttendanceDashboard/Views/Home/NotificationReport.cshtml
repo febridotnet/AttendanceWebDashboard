@@ -1,0 +1,293 @@
+@model AttendanceDashboard.Models.NotificationReportViewModel
+@{
+    ViewData["Title"] = "Notification Report";
+    var customDateRange = Model.DateFrom.HasValue && Model.DateTo.HasValue && Model.DateFrom != Model.DateTo;
+    string dateLabel;
+    if (Model.DateFrom.HasValue && Model.DateTo.HasValue)
+    {
+        dateLabel = Model.DateFrom.Value == Model.DateTo.Value
+            ? Model.DateFrom.Value.ToString("ddd, dd MMM yyyy")
+            : Model.DateFrom.Value.ToString("dd MMM yyyy") + " \u2013 " + Model.DateTo.Value.ToString("dd MMM yyyy");
+    }
+    else
+    {
+        dateLabel = "All dates";
+    }
+}
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="display-6 mb-0">Notification Report</h1>
+    <span class="badge text-bg-primary fs-6">
+        @if (Model.DateFrom.HasValue && Model.DateTo.HasValue)
+        {
+            <text>@(Model.DateFrom.Value == Model.DateTo.Value
+                ? Model.DateFrom.Value.ToString("ddd, dd MMM yyyy")
+                : Model.DateFrom.Value.ToString("dd MMM yyyy") + " \u2013 " + Model.DateTo.Value.ToString("dd MMM yyyy"))</text>
+        }
+        else
+        {
+            <text>All dates</text>
+        }
+        @if (Model.Location.Count > 0)
+        {
+            <text>| @string.Join(", ", Model.Location)</text>
+        }
+        @if (!string.IsNullOrEmpty(Model.Employee))
+        {
+            <text>| @Model.Employee</text>
+        }
+        @if (!string.IsNullOrEmpty(Model.Unit))
+        {
+            <text>| @Model.Unit</text>
+        }
+        @if (!string.IsNullOrEmpty(Model.Organization))
+        {
+            <text>| @Model.Organization</text>
+        }
+        @if (!string.IsNullOrEmpty(Model.Division))
+        {
+            <text>| @Model.Division</text>
+        }
+    </span>
+</div>
+
+<form method="get" id="filterForm" class="mb-4">
+    <div class="row g-2 align-items-end">
+        <div class="col-md-3">
+            <label class="form-label mb-1" for="dateFilter">Date</label>
+            <select id="dateFilter" name="dateSelect" class="form-select" aria-label="Date">
+                <option value="">All dates</option>
+                <option value="__custom__" selected="@(customDateRange)">Custom range...</option>
+                @foreach (var d in Model.AvailableDates)
+                {
+                    <option value="@d.ToString("yyyy-MM-dd")" selected="@(Model.DateFrom.HasValue && Model.DateFrom == Model.DateTo && Model.DateFrom == d)">@d.ToString("ddd, dd MMM yyyy")</option>
+                }
+            </select>
+        </div>
+        <div class="col-md-3">
+            <label class="form-label mb-1" for="locationFilter">Location</label>
+            <select id="locationFilter" name="location" class="form-select location-picker" multiple aria-label="Location">
+                @foreach (var l in Model.AvailableLocations)
+                {
+                    <option value="@l" selected="@(Model.Location.Contains(l))">@l</option>
+                }
+            </select>
+            <div class="mt-1">
+                <button type="button" id="selectAllLoc" class="btn btn-sm btn-outline-secondary">Select all</button>
+                <button type="button" id="unselectAllLoc" class="btn btn-sm btn-outline-secondary">Unselect all</button>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <label class="form-label mb-1" for="employeeFilter">Employee</label>
+            <select id="employeeFilter" name="employee" class="form-select" aria-label="Employee">
+                <option value="">All employees</option>
+                @foreach (var e in Model.AvailableEmployees)
+                {
+                    <option value="@e" selected="@(Model.Employee == e)">@e</option>
+                }
+            </select>
+        </div>
+        <div class="col-md-3">
+            <a class="btn btn-outline-secondary" asp-action="NotificationReport">Reset</a>
+        </div>
+    </div>
+    <div class="row g-2 mt-1" id="rangeRow" hidden="@(customDateRange ? null : true)">
+        <div class="col-md-3">
+            <label class="form-label mb-1" for="dateFrom">From</label>
+            <input type="date" id="dateFrom" name="dateFrom" class="form-control" value="@(Model.DateFrom?.ToString("yyyy-MM-dd"))" />
+        </div>
+        <div class="col-md-3">
+            <label class="form-label mb-1" for="dateTo">To</label>
+            <input type="date" id="dateTo" name="dateTo" class="form-control" value="@(Model.DateTo?.ToString("yyyy-MM-dd"))" />
+        </div>
+        <div class="col-md-3">
+            <label class="form-label mb-1">&nbsp;</label>
+            <button type="submit" class="btn btn-primary d-block">Apply range</button>
+        </div>
+    </div>
+    <div class="row g-2 mt-1">
+        <div class="col-md-4">
+            <label class="form-label mb-1" for="unitFilter">Unit</label>
+            <select id="unitFilter" name="unit" class="form-select" aria-label="Unit">
+                <option value="">All units</option>
+                @foreach (var u in Model.AvailableUnits)
+                {
+                    <option value="@u" selected="@(Model.Unit == u)">@u</option>
+                }
+            </select>
+        </div>
+        <div class="col-md-4">
+            <label class="form-label mb-1" for="organizationFilter">Organization</label>
+            <select id="organizationFilter" name="organization" class="form-select" aria-label="Organization">
+                <option value="">All organizations</option>
+                @foreach (var o in Model.AvailableOrganizations)
+                {
+                    <option value="@o" selected="@(Model.Organization == o)">@o</option>
+                }
+            </select>
+        </div>
+        <div class="col-md-4">
+            <label class="form-label mb-1" for="divisionFilter">Division</label>
+            <select id="divisionFilter" name="division" class="form-select" aria-label="Division">
+                <option value="">All divisions</option>
+                @foreach (var d in Model.AvailableDivisions)
+                {
+                    <option value="@d" selected="@(Model.Division == d)">@d</option>
+                }
+            </select>
+        </div>
+    </div>
+</form>
+
+<div class="card mb-4">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <span>Notification Summary <span class="badge text-bg-light ms-1">@dateLabel</span></span>
+        <button type="button" class="btn btn-sm btn-success" id="exportBtn">Export to Excel</button>
+    </div>
+    <div class="card-body">
+        <div class="table-responsive">
+            <table class="table table-bordered table-striped mb-0">
+                <thead class="table-dark">
+                    <tr class="text-center">
+                        <th style="width: 33%;">Panggilan I</th>
+                        <th style="width: 34%;">Panggilan II</th>
+                        <th style="width: 33%;">Diskualifikasi</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr class="text-center fs-4 fw-bold">
+                        <td class="text-primary">
+                            <a href="@Url.Action("EmployeeNotifDetail", new { dateFrom = Model.DateFrom?.ToString("yyyy-MM-dd"), dateTo = Model.DateTo?.ToString("yyyy-MM-dd"), location = Model.Location, employee = Model.Employee, unit = Model.Unit, organization = Model.Organization, division = Model.Division, notifType = "first" })" class="text-primary notif-clickable">
+                                @Model.PanggilanI Employee
+                            </a>
+                        </td>
+                        <td class="text-warning">
+                            <a href="@Url.Action("EmployeeNotifDetail", new { dateFrom = Model.DateFrom?.ToString("yyyy-MM-dd"), dateTo = Model.DateTo?.ToString("yyyy-MM-dd"), location = Model.Location, employee = Model.Employee, unit = Model.Unit, organization = Model.Organization, division = Model.Division, notifType = "second" })" class="text-warning notif-clickable">
+                                @Model.PanggilanII Employee
+                            </a>
+                        </td>
+                        <td class="text-danger">
+                            <a href="@Url.Action("EmployeeNotifDetail", new { dateFrom = Model.DateFrom?.ToString("yyyy-MM-dd"), dateTo = Model.DateTo?.ToString("yyyy-MM-dd"), location = Model.Location, employee = Model.Employee, unit = Model.Unit, organization = Model.Organization, division = Model.Division, notifType = "third" })" class="text-danger notif-clickable">
+                                @Model.Diskualifikasi Employee
+                            </a>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+            <div class="card-header">
+                <a asp-action="Index" class="btn btn-outline-secondary btn-sm">
+                    <i class="bi bi-arrow-left"></i> Back to Dashboard
+                </a>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/tom-select@2.3.1/dist/css/tom-select.bootstrap5.min.css" />
+    <script src="https://cdn.jsdelivr.net/npm/tom-select@2.3.1/dist/js/tom-select.complete.min.js"></script>
+    <style>
+        .location-picker .ts-control {
+            align-items: center;
+        }
+        .location-picker .ts-dropdown-content {
+            max-height: 200px;
+            overflow-y: auto;
+        }
+        .notif-clickable {
+            cursor: pointer;
+            transition: transform 0.15s ease, box-shadow 0.15s ease;
+            border-radius: 8px;
+            padding: 12px;
+            display: block;
+        }
+        .notif-clickable:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+            text-decoration: none;
+        }
+    </style>
+    <script>
+        const filterForm = document.getElementById('filterForm');
+        const rangeRow = document.getElementById('rangeRow');
+        const dateFrom = document.getElementById('dateFrom');
+        const dateTo = document.getElementById('dateTo');
+
+        function initSelect(el, opts) {
+            return new TomSelect(el, Object.assign({
+                allowEmptyOption: true,
+                placeholder: 'Search or select'
+            }, opts || {}));
+        }
+
+        initSelect(document.getElementById('dateFilter'), {
+            onChange: function (value) {
+                if (value === '__custom__') {
+                    rangeRow.hidden = false;
+                    dateFrom.focus();
+                    return;
+                }
+                rangeRow.hidden = true;
+                if (value === '') {
+                    dateFrom.value = '';
+                    dateTo.value = '';
+                } else {
+                    dateFrom.value = value;
+                    dateTo.value = value;
+                }
+                filterForm.submit();
+            }
+        });
+
+        const locationSelect = initSelect(document.getElementById('locationFilter'), {
+            plugins: {
+                remove_button: {
+                    title: 'Remove this item',
+                }
+            },
+            multiple: true,
+            allowEmptyOption: false,
+            placeholder: 'Select locations...',
+            onChange: function () { filterForm.submit(); },
+            render: {
+                option: function (data, escape) {
+                    var checked = this.items.indexOf(data.value) > -1 ? 'checked' : '';
+                    return '<div class="d-flex align-items-center gap-2">' +
+                        '<input type="checkbox" class="form-check-input" ' + checked + '>' +
+                        '<span>' + escape(data.text) + '</span></div>';
+                }
+            }
+        });
+        locationSelect.wrapper.classList.add('location-picker');
+
+        document.getElementById('selectAllLoc').addEventListener('click', function () {
+            locationSelect.setValue(Object.keys(locationSelect.options));
+        });
+
+        document.getElementById('unselectAllLoc').addEventListener('click', function () {
+            locationSelect.clear();
+        });
+
+        initSelect(document.getElementById('employeeFilter'), {
+            onChange: function () { filterForm.submit(); }
+        });
+
+        initSelect(document.getElementById('unitFilter'), {
+            onChange: function () { filterForm.submit(); }
+        });
+
+        initSelect(document.getElementById('organizationFilter'), {
+            onChange: function () { filterForm.submit(); }
+        });
+
+        initSelect(document.getElementById('divisionFilter'), {
+            onChange: function () { filterForm.submit(); }
+        });
+
+        document.getElementById('exportBtn').addEventListener('click', function () {
+            const params = new URLSearchParams(new FormData(filterForm));
+            params.delete('dateSelect');
+            window.location.href = '@Url.Action("ExportNotificationReport")' + '?' + params.toString();
+        });
+    </script>
+}

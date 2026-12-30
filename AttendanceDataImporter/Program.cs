@@ -1,9 +1,9 @@
-﻿using ClosedXML.Excel;
+using ClosedXML.Excel;
 
 var excelPath = args.Length > 0 ? args[0] : @"C:\Users\Febri.nugraha\Downloads\DailyAttendance.xlsx";
 var connectionString = args.Length > 1
     ? args[1]
-    : @"Server=(localdb)\MSSQLLocalDB;Database=AttendanceDashboard;Integrated Security=true;TrustServerCertificate=true";
+    : @"Server=WTCID-HRIS-TLT\WTCID_DBHCM;User=WTCID_HRDB_LIT;Password=HRDB_LIT!@#2026;Database=HR_SYSTEM;TrustServerCertificate=true;Encrypt=false";
 var schemaPath = args.Length > 2 ? args[2] : @"C:\Users\Febri.nugraha\OneDrive - AS Watson Group\Download\WebDashboard\AttendanceDashboard\db\schema.sql";
 
 if (!File.Exists(excelPath))
@@ -30,11 +30,13 @@ int col(string name)
 }
 
 int cId = col("ID");
+int cNik = col("NIK");
 int cEmp = col("EmpName");
 int cEmail = col("Email");
 int cLocId = col("LocationID");
 int cLocName = col("LocationName");
 int cUnit = col("Unit");
+int cPos = col("Position");
 int cOrg = col("Organization");
 int cDiv = col("Division");
 int cMonth = col("Month");
@@ -50,8 +52,8 @@ int cThird = col("ThirdNotif");
 int cThirdDate = col("ThirdNotifDate");
 int cPower = col("__PowerAppsId__");
 
-var records = new List<(string Key, string Emp, string? Email, int? LocId, string Loc,
-                         string? Unit, string? Org, string? Div,
+var records = new List<(string Key, string? Nik, string Emp, string? Email, int? LocId, string Loc,
+                         string? Unit, string? Position, string? Org, string? Div,
                          int Month, int Year, int Count, string? Detail,
                          bool EmailSent, int First, string? FirstDate,
                          int Second, string? SecondDate, int Third, string? ThirdDate, string? Power)>();
@@ -69,11 +71,13 @@ for (int r = headerRow + 1; r <= lastRow; r++)
     var detail = ws.Cell(r, cDetail).GetString().Trim();
     records.Add((
         key,
+        NullIfEmpty(ws.Cell(r, cNik).GetString()),
         emp,
         NullIfEmpty(ws.Cell(r, cEmail).GetString()),
         locId,
         ws.Cell(r, cLocName).GetString().Trim(),
         NullIfEmpty(ws.Cell(r, cUnit).GetString()),
+        NullIfEmpty(ws.Cell(r, cPos).GetString()),
         NullIfEmpty(ws.Cell(r, cOrg).GetString()),
         NullIfEmpty(ws.Cell(r, cDiv).GetString()),
         (int)ws.Cell(r, cMonth).GetDouble(),
@@ -104,31 +108,33 @@ foreach (var batch in schemaSql.Split(new[] { "\r\nGO\r\n", "\nGO\n", "\r\nGO\n"
     using var cmd = new Microsoft.Data.SqlClient.SqlCommand(batch, conn);
     cmd.ExecuteNonQuery();
 }
-Console.WriteLine("Schema applied.");
+Console.WriteLine("Truncate old data !!!");
 
 const string insertRecord = @"
 INSERT INTO dbo.AttendanceRecords
-(RecordKey, EmpName, Email, LocationID, LocationName, Unit, Organization, Division,
+(RecordKey, NIK, EmpName, Email, LocationID, LocationName, Unit, Position, Organization, Division,
  [Month], [Year], AbsenceCount,
  DetailDate, IsEmailSent, FirstNotif, FirstNotifDate, SecondNotif, SecondNotifDate,
  ThirdNotif, ThirdNotifDate, PowerAppsId)
-VALUES (@Key, @Emp, @Email, @LocId, @Loc, @Unit, @Org, @Div,
+VALUES (@Key, @NIK, @Emp, @Email, @LocId, @Loc, @Unit, @Position, @Org, @Div,
  @Month, @Year, @Count,
  @Detail, @EmailSent, @First, @FirstDate, @Second, @SecondDate,
  @Third, @ThirdDate, @Power)";
 
 using var tx = conn.BeginTransaction();
-int inserted = 0, skipped = 0;
+int inserted = 0, skipped = 0; int count = 0;
 
 foreach (var rec in records)
 {
     using var cmd = new Microsoft.Data.SqlClient.SqlCommand(insertRecord, conn, tx);
     cmd.Parameters.AddWithValue("@Key", rec.Key);
+    cmd.Parameters.AddWithValue("@NIK", (object?)rec.Nik ?? DBNull.Value);
     cmd.Parameters.AddWithValue("@Emp", rec.Emp);
     cmd.Parameters.AddWithValue("@Email", (object?)rec.Email ?? DBNull.Value);
     cmd.Parameters.AddWithValue("@LocId", (object?)rec.LocId ?? DBNull.Value);
     cmd.Parameters.AddWithValue("@Loc", rec.Loc);
     cmd.Parameters.AddWithValue("@Unit", (object?)rec.Unit ?? DBNull.Value);
+    cmd.Parameters.AddWithValue("@Position", (object?)rec.Position ?? DBNull.Value);
     cmd.Parameters.AddWithValue("@Org", (object?)rec.Org ?? DBNull.Value);
     cmd.Parameters.AddWithValue("@Div", (object?)rec.Div ?? DBNull.Value);
     cmd.Parameters.AddWithValue("@Month", rec.Month);
@@ -152,13 +158,16 @@ foreach (var rec in records)
     {
         skipped++;
     }
+    if (!Console.IsOutputRedirected) Console.CursorLeft = 0;
+    Console.Write($"Inserting {++count} of {records.Count} rows.\r");
 }
 tx.Commit();
+if (!Console.IsOutputRedirected) Console.CursorLeft = 0;
 Console.WriteLine($"Inserted {inserted} attendance records ({skipped} duplicates skipped).");
 
 const string insertDate = @"
-INSERT INTO dbo.AbsenceDates (RecordKey, AbsenceDate, EmpName, LocationName, Unit, Organization, Division)
-VALUES (@Key, @Date, @Emp, @Loc, @Unit, @Org, @Div)";
+INSERT INTO dbo.AbsenceDates (RecordKey, AbsenceDate, NIK, EmpName, LocationName, Unit, Position, Organization, Division)
+VALUES (@Key, @Date, @NIK, @Emp, @Loc, @Unit, @Position, @Org, @Div)";
 
 using var tx2 = conn.BeginTransaction();
 int dateRows = 0;
@@ -173,16 +182,21 @@ foreach (var rec in records)
         using var cmd = new Microsoft.Data.SqlClient.SqlCommand(insertDate, conn, tx2);
         cmd.Parameters.AddWithValue("@Key", rec.Key);
         cmd.Parameters.AddWithValue("@Date", date);
+        cmd.Parameters.AddWithValue("@NIK", (object?)rec.Nik ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@Emp", rec.Emp);
         cmd.Parameters.AddWithValue("@Loc", rec.Loc);
         cmd.Parameters.AddWithValue("@Unit", (object?)rec.Unit ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@Position", (object?)rec.Position ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@Org", (object?)rec.Org ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@Div", (object?)rec.Div ?? DBNull.Value);
         cmd.ExecuteNonQuery();
         dateRows++;
     }
+    if (!Console.IsOutputRedirected) Console.CursorLeft = 0;
+    Console.Write($"Splitting into {dateRows} rows\r");
 }
 tx2.Commit();
+if (!Console.IsOutputRedirected) Console.CursorLeft = 0;
 Console.WriteLine($"Inserted {dateRows} absence-date rows.");
 Console.WriteLine("Import complete.");
 
