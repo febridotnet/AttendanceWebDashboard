@@ -153,7 +153,8 @@ public class HomeController : Controller
 
         var document = _firstWarningDocumentService.Generate(
             record.EmployeeName,
-            record.FirstFiveDayAbsenceDate.Value);
+            record.FirstFiveDayAbsenceDate.Value,
+            record.LocationName);
         if (!_attendanceService.MarkFirstWarningGenerated(recordKey))
             return Conflict(new { error = "The first warning has already been generated or the record is no longer eligible." });
 

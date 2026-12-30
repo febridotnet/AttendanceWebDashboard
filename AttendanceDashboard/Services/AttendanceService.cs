@@ -517,7 +517,7 @@ public class AttendanceService
         using var conn = new SqlConnection(_connectionString);
         conn.Open();
         using var cmd = new SqlCommand(@"
-            SELECT EmpName, DetailDate, FirstNotif
+            SELECT EmpName, LocationName, DetailDate, FirstNotif
             FROM dbo.AttendanceRecords
             WHERE RecordKey = @RecordKey", conn);
         cmd.Parameters.Add(new SqlParameter("@RecordKey", recordKey));
@@ -526,11 +526,12 @@ public class AttendanceService
         if (!reader.Read())
             return null;
 
-        var detailDate = reader.IsDBNull(1) ? null : reader.GetString(1);
+        var detailDate = reader.IsDBNull(2) ? null : reader.GetString(2);
         return new FirstWarningReportRecord
         {
             EmployeeName = reader.GetString(0),
-            FirstWarningSent = reader.GetInt32(2) == 1,
+            LocationName = reader.IsDBNull(1) ? "" : reader.GetString(1),
+            FirstWarningSent = reader.GetInt32(3) == 1,
             FirstFiveDayAbsenceDate = GetFirstFiveConsecutiveDate(detailDate)
         };
     }

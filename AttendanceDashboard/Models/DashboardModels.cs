@@ -154,6 +154,7 @@ public class AttendanceReportResult
 public class FirstWarningReportRecord
 {
     public string EmployeeName { get; set; } = "";
+    public string LocationName { get; set; } = "";
     public bool FirstWarningSent { get; set; }
     public DateOnly? FirstFiveDayAbsenceDate { get; set; }
 }

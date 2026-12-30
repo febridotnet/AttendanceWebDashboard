@@ -8,13 +8,22 @@ public sealed class FirstWarningDocumentService(IWebHostEnvironment environment)
 {
     private const string DocumentEntryPath = "word/document.xml";
     private const string EmployeeNamePlaceholder = "(Nama Karyawan)";
+    private const string LocationPlaceholder = "(Lokasi Kerja)";
     private const string DatePlaceholder = "Hari,Bulan Tahun";
     private const string MeetingDatePlaceholder = "Hari / Tanggal Bulan Tahun";
     private const string IssueDatePlaceholder = "TANGGAL TERBIT";
 
-    public GeneratedDocument Generate(string employeeName, DateOnly firstFiveDayAbsenceDate)
+    public GeneratedDocument Generate(
+        string employeeName,
+        DateOnly firstFiveDayAbsenceDate,
+        string locationName)
     {
         var culture = CultureInfo.GetCultureInfo("id-ID");
+        var trimmedLocationName = locationName.Trim();
+        var locationText = string.Equals(trimmedLocationName, "Head Office", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmedLocationName, "Warehouse", StringComparison.OrdinalIgnoreCase)
+            ? trimmedLocationName
+            : $"Store {trimmedLocationName}";
         var absenceDayName = culture.TextInfo.ToTitleCase(firstFiveDayAbsenceDate.ToString("dddd", culture));
         var absenceMonthName = culture.TextInfo.ToTitleCase(firstFiveDayAbsenceDate.ToString("MMMM", culture));
         var dateText = $"{absenceDayName}, {firstFiveDayAbsenceDate.Day} {absenceMonthName} {firstFiveDayAbsenceDate.Year}";
@@ -48,6 +57,7 @@ public sealed class FirstWarningDocumentService(IWebHostEnvironment environment)
                         dateText,
                         meetingDateText,
                         meetingDateCommaText,
+                        locationText,
                         issueDateText);
                     document.Save(output, SaveOptions.DisableFormatting);
                 }
@@ -88,6 +98,7 @@ public sealed class FirstWarningDocumentService(IWebHostEnvironment environment)
         string dateText,
         string meetingDateText,
         string meetingDateCommaText,
+        string locationText,
         string issueDateText)
     {
         XNamespace wordNamespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -95,6 +106,7 @@ public sealed class FirstWarningDocumentService(IWebHostEnvironment environment)
         var replacedDate = false;
         var replacedMeetingDate = false;
         var replacedIssueDate = false;
+        var replacedLocation = false;
 
         foreach (var paragraph in document.Descendants(wordNamespace + "p"))
         {
@@ -106,9 +118,10 @@ public sealed class FirstWarningDocumentService(IWebHostEnvironment environment)
             replacedMeetingDate |= ReplaceText(textNodes, MeetingDatePlaceholder, meetingDateText)
                 || ReplaceText(textNodes, "Hari, Tanggal Bulan Tahun", meetingDateCommaText);
             replacedIssueDate |= ReplaceText(textNodes, IssueDatePlaceholder, issueDateText);
+            replacedLocation |= ReplaceText(textNodes, LocationPlaceholder, locationText);
         }
 
-        return replacedName && replacedDate && replacedMeetingDate && replacedIssueDate;
+        return replacedName && replacedDate && replacedMeetingDate && replacedIssueDate && replacedLocation;
     }
 
     private static bool ReplaceText(IReadOnlyList<XElement> textNodes, string searchText, string replacement)
