@@ -7,6 +7,26 @@ namespace AttendanceDashboard.Services;
 
 public class AttendanceService
 {
+    private const string HasFiveConsecutiveDatesSql = @"
+        EXISTS
+        (
+            SELECT 1
+            FROM dbo.AbsenceDates d1
+            INNER JOIN dbo.AbsenceDates d2
+                ON d2.RecordKey = d1.RecordKey
+                AND d2.AbsenceDate = DATEADD(day, 1, d1.AbsenceDate)
+            INNER JOIN dbo.AbsenceDates d3
+                ON d3.RecordKey = d1.RecordKey
+                AND d3.AbsenceDate = DATEADD(day, 2, d1.AbsenceDate)
+            INNER JOIN dbo.AbsenceDates d4
+                ON d4.RecordKey = d1.RecordKey
+                AND d4.AbsenceDate = DATEADD(day, 3, d1.AbsenceDate)
+            INNER JOIN dbo.AbsenceDates d5
+                ON d5.RecordKey = d1.RecordKey
+                AND d5.AbsenceDate = DATEADD(day, 4, d1.AbsenceDate)
+            WHERE d1.RecordKey = ar.RecordKey
+        )";
+
     private readonly string _connectionString;
 
     public AttendanceService(IConfiguration configuration)
@@ -353,6 +373,252 @@ public class AttendanceService
         }
 
         return vm;
+    }
+
+    public AttendanceReportResult GetAttendanceReportData(
+        int draw,
+        int start,
+        int length,
+        string? search,
+        int orderColumn,
+        string? orderDir,
+        int month,
+        int year,
+        string? status)
+    {
+        using var conn = new SqlConnection(_connectionString);
+        conn.Open();
+
+        var conditions = new List<string>
+        {
+            "[Month] = @Month",
+            "[Year] = @Year"
+        };
+        var parameters = new List<SqlParameter>
+        {
+            new("@Month", month),
+            new("@Year", year)
+        };
+
+        AddConsecutiveDateStatusFilter(conditions, status);
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            conditions.Add("(EmpName LIKE @Search OR DetailDate LIKE @Search OR Email LIKE @Search)");
+            parameters.Add(new SqlParameter("@Search", $"%{search.Trim()}%"));
+        }
+
+        var where = " WHERE " + string.Join(" AND ", conditions);
+        var countParameters = CloneParameters(parameters);
+
+        int recordsTotal;
+        using (var countCmd = new SqlCommand(
+            "SELECT COUNT(*) FROM dbo.AttendanceRecords WHERE [Month] = @Month AND [Year] = @Year",
+            conn))
+        {
+            countCmd.Parameters.Add(new SqlParameter("@Month", month));
+            countCmd.Parameters.Add(new SqlParameter("@Year", year));
+            recordsTotal = (int)countCmd.ExecuteScalar();
+        }
+
+        int recordsFiltered;
+        using (var countCmd = new SqlCommand(
+            $"SELECT COUNT(*) FROM dbo.AttendanceRecords ar{where}", conn))
+        {
+            countCmd.Parameters.AddRange(countParameters);
+            recordsFiltered = (int)countCmd.ExecuteScalar();
+        }
+
+        var orderBy = orderColumn switch
+        {
+            2 => "DetailDate",
+            3 => "IsEmailSent",
+            4 => "RecordKey",
+            _ => "EmpName"
+        };
+        var direction = string.Equals(orderDir, "desc", StringComparison.OrdinalIgnoreCase) ? "DESC" : "ASC";
+        var pageSize = length > 0 ? length : 10;
+        var pageStart = Math.Max(start, 0);
+
+        using var cmd = new SqlCommand($@"
+            SELECT RecordKey, EmpName, DetailDate, IsEmailSent, FirstNotif, SecondNotif, ThirdNotif
+            FROM dbo.AttendanceRecords ar
+            {where}
+            ORDER BY {orderBy} {direction}
+            OFFSET @Start ROWS FETCH NEXT @Length ROWS ONLY", conn);
+        cmd.Parameters.AddRange(CloneParameters(parameters));
+        cmd.Parameters.Add(new SqlParameter("@Start", pageStart));
+        cmd.Parameters.Add(new SqlParameter("@Length", pageSize));
+
+        var data = new List<AttendanceReportRow>();
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            var detailDate = reader.IsDBNull(2) ? null : reader.GetString(2);
+            data.Add(new AttendanceReportRow
+            {
+                RecordKey = reader.GetString(0),
+                EmployeeName = reader.GetString(1),
+                DetailDate = FormatDetailDates(detailDate),
+                IsEmailSent = reader.GetBoolean(3),
+                FirstWarningSent = reader.GetInt32(4) == 1,
+                SecondWarningSent = reader.GetInt32(5) == 1,
+                ThirdWarningSent = reader.GetInt32(6) == 1,
+                HasFiveConsecutiveDays = HasFiveConsecutiveDates(detailDate)
+            });
+        }
+
+        return new AttendanceReportResult
+        {
+            Draw = draw,
+            RecordsTotal = recordsTotal,
+            RecordsFiltered = recordsFiltered,
+            Data = data
+        };
+    }
+
+    public List<AttendanceReportRow> GetAttendanceReportExport(int month, int year, string? status)
+    {
+        var conditions = new List<string> { "[Month] = @Month", "[Year] = @Year" };
+        var parameters = new List<SqlParameter>
+        {
+            new("@Month", month),
+            new("@Year", year)
+        };
+
+        AddConsecutiveDateStatusFilter(conditions, status);
+
+        using var conn = new SqlConnection(_connectionString);
+        conn.Open();
+        using var cmd = new SqlCommand($@"
+            SELECT RecordKey, EmpName, DetailDate, IsEmailSent
+            FROM dbo.AttendanceRecords ar
+            WHERE {string.Join(" AND ", conditions)}
+            ORDER BY EmpName", conn);
+        cmd.Parameters.AddRange(CloneParameters(parameters));
+
+        var rows = new List<AttendanceReportRow>();
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            rows.Add(new AttendanceReportRow
+            {
+                RecordKey = reader.GetString(0),
+                EmployeeName = reader.GetString(1),
+                DetailDate = FormatDetailDates(reader.IsDBNull(2) ? null : reader.GetString(2)),
+                IsEmailSent = reader.GetBoolean(3)
+            });
+        }
+        return rows;
+    }
+
+    public FirstWarningReportRecord? GetFirstWarningReportRecord(string recordKey)
+    {
+        using var conn = new SqlConnection(_connectionString);
+        conn.Open();
+        using var cmd = new SqlCommand(@"
+            SELECT EmpName, DetailDate, FirstNotif
+            FROM dbo.AttendanceRecords
+            WHERE RecordKey = @RecordKey", conn);
+        cmd.Parameters.Add(new SqlParameter("@RecordKey", recordKey));
+
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read())
+            return null;
+
+        var detailDate = reader.IsDBNull(1) ? null : reader.GetString(1);
+        return new FirstWarningReportRecord
+        {
+            EmployeeName = reader.GetString(0),
+            FirstWarningSent = reader.GetInt32(2) == 1,
+            FirstFiveDayAbsenceDate = GetFirstFiveConsecutiveDate(detailDate)
+        };
+    }
+
+    public bool MarkFirstWarningGenerated(string recordKey)
+    {
+        using var conn = new SqlConnection(_connectionString);
+        conn.Open();
+        using var cmd = new SqlCommand($@"
+            UPDATE ar
+            SET FirstNotif = 1,
+                FirstNotifDate = @FirstNotifDate
+            FROM dbo.AttendanceRecords ar
+            WHERE ar.RecordKey = @RecordKey
+                AND ar.FirstNotif = 0
+                AND {HasFiveConsecutiveDatesSql}", conn);
+        cmd.Parameters.Add(new SqlParameter("@RecordKey", recordKey));
+        cmd.Parameters.Add(new SqlParameter(
+            "@FirstNotifDate",
+            DateTime.Today.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)));
+
+        return cmd.ExecuteNonQuery() == 1;
+    }
+
+    private static void AddConsecutiveDateStatusFilter(List<string> conditions, string? status)
+    {
+        if (status == "checked")
+            conditions.Add(HasFiveConsecutiveDatesSql);
+        else if (status == "unchecked")
+            conditions.Add($"NOT ({HasFiveConsecutiveDatesSql})");
+    }
+
+    private static string FormatDetailDates(string? detailDate)
+    {
+        if (string.IsNullOrWhiteSpace(detailDate))
+            return "-";
+
+        var parsedDates = new List<(DateTime Date, string Label)>();
+        var invalidDates = new List<string>();
+        foreach (var value in detailDate.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (DateTime.TryParseExact(value, "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+                parsedDates.Add((date, date.ToString("dd MMM yyyy")));
+            else
+                invalidDates.Add(value);
+        }
+
+        return string.Join(Environment.NewLine, parsedDates
+            .OrderBy(item => item.Date)
+            .Select(item => item.Label)
+            .Concat(invalidDates.OrderBy(value => value)));
+    }
+
+    private static bool HasFiveConsecutiveDates(string? detailDate)
+    {
+        return GetFirstFiveConsecutiveDate(detailDate).HasValue;
+    }
+
+    private static DateOnly? GetFirstFiveConsecutiveDate(string? detailDate)
+    {
+        if (string.IsNullOrWhiteSpace(detailDate))
+            return null;
+
+        var dates = detailDate
+            .Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(value => DateTime.TryParseExact(
+                value,
+                "yyyyMMdd",
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None,
+                out var date) ? DateOnly.FromDateTime(date) : (DateOnly?)null)
+            .Where(date => date.HasValue)
+            .Select(date => date.GetValueOrDefault())
+            .Distinct()
+            .OrderBy(date => date)
+            .ToList();
+
+        var consecutiveDays = 1;
+        for (var index = 1; index < dates.Count; index++)
+        {
+            consecutiveDays = dates[index].DayNumber - dates[index - 1].DayNumber == 1
+                ? consecutiveDays + 1
+                : 1;
+            if (consecutiveDays == 5)
+                return dates[index - 4];
+        }
+
+        return null;
     }
 
     private static (string Where, List<SqlParameter> Parameters) BuildFilterForAttendanceRecords(DashboardFilter filter)

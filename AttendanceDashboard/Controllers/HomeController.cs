@@ -9,11 +9,16 @@ public class HomeController : Controller
 {
     private readonly ILogger<HomeController> _logger;
     private readonly AttendanceService _attendanceService;
+    private readonly FirstWarningDocumentService _firstWarningDocumentService;
 
-    public HomeController(ILogger<HomeController> logger, AttendanceService attendanceService)
+    public HomeController(
+        ILogger<HomeController> logger,
+        AttendanceService attendanceService,
+        FirstWarningDocumentService firstWarningDocumentService)
     {
         _logger = logger;
         _attendanceService = attendanceService;
+        _firstWarningDocumentService = firstWarningDocumentService;
     }
 
     public IActionResult Index(DateOnly? dateFrom, DateOnly? dateTo, List<string>? location, string? employee, string? unit, string? position, string? organization, string? division)
@@ -106,6 +111,88 @@ public class HomeController : Controller
             Division = division
         });
         return View(vm);
+    }
+
+    public IActionResult AttendanceReport(int? month, int? year, string? status)
+    {
+        var now = DateTime.Now;
+        ViewBag.Month = month ?? now.Month;
+        ViewBag.Year = year ?? now.Year;
+        ViewBag.Status = status ?? "all";
+        return View();
+    }
+
+    [HttpPost]
+    public IActionResult AttendanceReportData(
+        int draw,
+        int start,
+        int length,
+        [FromForm(Name = "search[value]")] string? search,
+        [FromForm(Name = "order[0][column]")] int orderColumn,
+        [FromForm(Name = "order[0][dir]")] string? orderDir,
+        int month,
+        int year,
+        string? status)
+    {
+        var result = _attendanceService.GetAttendanceReportData(
+            draw, start, length, search, orderColumn, orderDir, month, year, status);
+        return Json(result);
+    }
+
+    [HttpPost]
+    public IActionResult GenerateFirstWarning(string? recordKey)
+    {
+        if (string.IsNullOrWhiteSpace(recordKey))
+            return BadRequest(new { error = "An attendance record is required." });
+
+        var record = _attendanceService.GetFirstWarningReportRecord(recordKey);
+        if (record is null)
+            return NotFound(new { error = "The attendance record was not found." });
+        if (!record.FirstFiveDayAbsenceDate.HasValue || record.FirstWarningSent)
+            return Conflict(new { error = "A first warning can only be generated for unchecked records with five consecutive absence days." });
+
+        var document = _firstWarningDocumentService.Generate(
+            record.EmployeeName,
+            record.FirstFiveDayAbsenceDate.Value);
+        if (!_attendanceService.MarkFirstWarningGenerated(recordKey))
+            return Conflict(new { error = "The first warning has already been generated or the record is no longer eligible." });
+
+        return File(
+            document.Content,
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            document.FileName);
+    }
+
+    public IActionResult ExportAttendanceReport(int month, int year, string? status)
+    {
+        var rows = _attendanceService.GetAttendanceReportExport(month, year, status);
+
+        using var wb = new ClosedXML.Excel.XLWorkbook();
+        var ws = wb.Worksheets.Add("Attendance Report");
+        ws.Cell(1, 1).Value = "Employee Name";
+        ws.Cell(1, 2).Value = "Detail Date";
+        ws.Cell(1, 3).Value = "Email Status";
+        ws.Cell(1, 4).Value = "Action";
+
+        int row = 2;
+        foreach (var item in rows)
+        {
+            ws.Cell(row, 1).Value = item.EmployeeName;
+            ws.Cell(row, 2).Value = item.DetailDate;
+            ws.Cell(row, 3).Value = item.IsEmailSent ? "Checked" : "Unchecked";
+            ws.Cell(row, 4).Value = item.IsEmailSent ? "Checked" : "Unchecked";
+            row++;
+        }
+
+        ws.Range(1, 1, 1, 4).Style.Font.Bold = true;
+        ws.Columns().AdjustToContents();
+
+        using var ms = new MemoryStream();
+        wb.SaveAs(ms);
+        ms.Position = 0;
+        return File(ms.ToArray(),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            $"AttendanceReport-{year}-{month:00}.xlsx");
     }
 
     public IActionResult EmployeeNotifDetail(DateOnly? dateFrom, DateOnly? dateTo, List<string>? location, string? employee, string? unit, string? position, string? organization, string? division, string? notifType)

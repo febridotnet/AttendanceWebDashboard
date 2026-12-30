@@ -1,0 +1,234 @@
+@{
+    ViewData["Title"] = "Attendance Report";
+    var selectedMonth = (int)ViewBag.Month;
+    var selectedYear = (int)ViewBag.Year;
+    var selectedStatus = (string)ViewBag.Status;
+    var now = DateTime.Now;
+}
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="display-6 mb-0">Attendance Report</h1>
+</div>
+
+<div class="card mb-3">
+    <div class="card-body">
+        <div class="row g-3 align-items-end">
+            <div class="col-md-3">
+                <label class="form-label mb-1" for="monthFilter">Month</label>
+                <select id="monthFilter" class="form-select">
+                    @for (var month = 1; month <= 12; month++)
+                    {
+                        <option value="@month" selected="@(month == selectedMonth)">@System.Globalization.CultureInfo.InvariantCulture.DateTimeFormat.GetMonthName(month)</option>
+                    }
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label mb-1" for="yearFilter">Year</label>
+                <select id="yearFilter" class="form-select">
+                    @for (var year = now.Year + 1; year >= now.Year - 100; year--)
+                    {
+                        <option value="@year" selected="@(year == selectedYear)">@year</option>
+                    }
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label mb-1" for="statusFilter">Status</label>
+                <div class="d-flex gap-2">
+                    <select id="statusFilter" class="form-select flex-grow-1">
+                        <option value="all" selected="@(selectedStatus == "all")">Show All</option>
+                        <option value="checked" selected="@(selectedStatus == "checked")">Show Checked</option>
+                        <option value="unchecked" selected="@(selectedStatus == "unchecked")">Show Unchecked</option>
+                    </select>
+                </div>
+            </div>
+            <div class="col-md-3 text-md-end">
+                <button type="button" class="btn btn-primary" id="generateBtn">Generate</button>
+                <button type="button" class="btn btn-outline-secondary" id="printBtn">Print</button>
+                <button type="button" class="btn btn-success" id="exportBtn">Export</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-body">
+        <div class="table-responsive">
+            <table id="attendanceReportTable" class="table table-striped table-bordered w-100">
+                <thead class="table-light">
+                    <tr>
+                        <th class="text-center">5 Days</th>
+                        <th>Employee Name</th>
+                        <th>Detail Date</th>
+                        <th>Email Status</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+            </table>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <link rel="stylesheet" href="https://cdn.datatables.net/2.1.8/css/dataTables.bootstrap5.css" />
+    <script src="https://cdn.datatables.net/2.1.8/js/dataTables.js"></script>
+    <script src="https://cdn.datatables.net/2.1.8/js/dataTables.bootstrap5.js"></script>
+    <script>
+        const monthFilter = document.getElementById('monthFilter');
+        const yearFilter = document.getElementById('yearFilter');
+        const statusFilter = document.getElementById('statusFilter');
+
+        const table = new DataTable('#attendanceReportTable', {
+            processing: true,
+            serverSide: true,
+            searching: true,
+            pageLength: 10,
+            lengthMenu: [[10, 25, 50, 100], [10, 25, 50, 100]],
+            ajax: {
+                url: '@Url.Action("AttendanceReportData", "Home")',
+                type: 'POST',
+                data: function (data) {
+                    data.month = monthFilter.value;
+                    data.year = yearFilter.value;
+                    data.status = statusFilter.value;
+                }
+            },
+            columns: [
+                {
+                    data: 'hasFiveConsecutiveDays',
+                    name: 'HasFiveConsecutiveDays',
+                    orderable: false,
+                    searchable: false,
+                    className: 'text-center',
+                    width: '6%',
+                    render: function (value) {
+                        return '<input type="checkbox" class="form-check-input" disabled ' +
+                            (value ? 'checked' : '') +
+                            ' aria-label="Five consecutive days">';
+                    }
+                },
+                { data: 'employeeName', name: 'EmployeeName' },
+                { data: 'detailDate', name: 'DetailDate', width: '20%', className: 'detail-date-column' },
+                {
+                    data: null,
+                    name: 'EmailStatus',
+                    orderable: false,
+                    render: function (_, __, row) {
+                        return '<div class="email-status-list">' +
+                            '<label class="form-check"><input class="form-check-input" type="checkbox" disabled ' +
+                            (row.firstWarningSent ? 'checked ' : '') +
+                            '><span class="form-check-label">1st Warning</span></label>' +
+                            '<label class="form-check"><input class="form-check-input" type="checkbox" disabled ' +
+                            (row.secondWarningSent ? 'checked ' : '') +
+                            '><span class="form-check-label">2nd Warning</span></label>' +
+                            '<label class="form-check"><input class="form-check-input" type="checkbox" disabled ' +
+                            (row.thirdWarningSent ? 'checked ' : '') +
+                            '><span class="form-check-label">3rd Warning</span></label>' +
+                            '</div>';
+                    }
+                },
+                {
+                    data: null,
+                    name: 'Action',
+                    orderable: false,
+                    render: function (_, __, row) {
+                        if (!row.hasFiveConsecutiveDays) return '';
+                        const generateLabel = !row.firstWarningSent
+                            ? 'Generate 1st Warning'
+                            : !row.secondWarningSent
+                                ? 'Generate 2nd Warning'
+                                : !row.thirdWarningSent
+                                    ? 'Generate 3rd Warning'
+                                    : 'Generate';
+                        const generateClass = !row.firstWarningSent ? ' generate-first-warning' : '';
+                        return '<div class="dropdown">' +
+                            '<button class="btn btn-primary btn-sm dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">Action</button>' +
+                            '<ul class="dropdown-menu">' +
+                            '<li><button type="button" class="dropdown-item">Preview</button></li>' +
+                            '<li><button type="button" class="dropdown-item' + generateClass +
+                            '" data-record-key="' + escapeHtml(row.recordKey) + '">' + generateLabel + '</button></li>' +
+                            '<li><button type="button" class="dropdown-item">Send Email</button></li>' +
+                            '</ul></div>';
+                    }
+                }
+            ],
+            order: [[1, 'asc']]
+        });
+
+        function escapeHtml(value) {
+            return String(value).replace(/[&<>"']/g, function (character) {
+                return {
+                    '&': '&amp;',
+                    '<': '&lt;',
+                    '>': '&gt;',
+                    '"': '&quot;',
+                    "'": '&#39;'
+                }[character];
+            });
+        }
+
+        function reloadTable() {
+            const url = '@Url.Action("AttendanceReport", "Home")'
+                + '?month=' + encodeURIComponent(monthFilter.value)
+                + '&year=' + encodeURIComponent(yearFilter.value)
+                + '&status=' + encodeURIComponent(statusFilter.value);
+            history.replaceState(null, '', url);
+            table.ajax.reload(null, false);
+        }
+
+        monthFilter.addEventListener('change', reloadTable);
+        yearFilter.addEventListener('change', reloadTable);
+        statusFilter.addEventListener('change', reloadTable);
+        document.getElementById('generateBtn').addEventListener('click', reloadTable);
+
+        document.querySelector('#attendanceReportTable tbody').addEventListener('click', async function (event) {
+            const button = event.target.closest('.generate-first-warning');
+            if (!button) return;
+
+            button.disabled = true;
+            try {
+                const response = await fetch('@Url.Action("GenerateFirstWarning", "Home")', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: new URLSearchParams({ recordKey: button.dataset.recordKey })
+                });
+                if (!response.ok) {
+                    const result = await response.json().catch(function () { return null; });
+                    throw new Error(result?.error || 'Could not generate the first summons.');
+                }
+
+                const disposition = response.headers.get('Content-Disposition') || '';
+                const filenameMatch = disposition.match(/filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i);
+                const filename = decodeURIComponent(filenameMatch?.[1] || filenameMatch?.[2] || 'Surat Panggilan 1.docx');
+                const downloadUrl = URL.createObjectURL(await response.blob());
+                const link = document.createElement('a');
+                link.href = downloadUrl;
+                link.download = filename;
+                link.click();
+                setTimeout(function () { URL.revokeObjectURL(downloadUrl); }, 1000);
+                table.ajax.reload(null, false);
+            } catch (error) {
+                alert(error.message);
+            } finally {
+                button.disabled = false;
+            }
+        });
+
+        document.getElementById('exportBtn').addEventListener('click', function () {
+            const url = '@Url.Action("ExportAttendanceReport", "Home")'
+                + '?month=' + encodeURIComponent(monthFilter.value)
+                + '&year=' + encodeURIComponent(yearFilter.value)
+                + '&status=' + encodeURIComponent(statusFilter.value);
+            window.location.href = url;
+        });
+
+        document.getElementById('printBtn').addEventListener('click', function () {
+            window.print();
+        });
+    </script>
+    <style>
+        .detail-date-column {
+            max-width: 220px;
+            white-space: pre-line;
+        }
+    </style>
+}

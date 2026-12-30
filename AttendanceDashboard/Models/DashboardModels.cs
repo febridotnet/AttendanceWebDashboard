@@ -130,3 +130,30 @@ public class EmployeeAbsenceDetailViewModel
     public DateOnly? DateTo { get; set; }
     public List<string> Location { get; set; } = new();
 }
+
+public class AttendanceReportRow
+{
+    public string RecordKey { get; set; } = "";
+    public string EmployeeName { get; set; } = "";
+    public string DetailDate { get; set; } = "";
+    public bool IsEmailSent { get; set; }
+    public bool FirstWarningSent { get; set; }
+    public bool SecondWarningSent { get; set; }
+    public bool ThirdWarningSent { get; set; }
+    public bool HasFiveConsecutiveDays { get; set; }
+}
+
+public class AttendanceReportResult
+{
+    public int Draw { get; set; }
+    public int RecordsTotal { get; set; }
+    public int RecordsFiltered { get; set; }
+    public List<AttendanceReportRow> Data { get; set; } = new();
+}
+
+public class FirstWarningReportRecord
+{
+    public string EmployeeName { get; set; } = "";
+    public bool FirstWarningSent { get; set; }
+    public DateOnly? FirstFiveDayAbsenceDate { get; set; }
+}
