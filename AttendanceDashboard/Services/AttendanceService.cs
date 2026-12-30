@@ -384,7 +384,8 @@ public class AttendanceService
         string? orderDir,
         int month,
         int year,
-        string? status)
+        string? status,
+        string? employeeType)
     {
         using var conn = new SqlConnection(_connectionString);
         conn.Open();
@@ -401,6 +402,7 @@ public class AttendanceService
         };
 
         AddConsecutiveDateStatusFilter(conditions, status);
+        AddEmployeeTypeFilter(conditions, parameters, employeeType);
 
         if (!string.IsNullOrWhiteSpace(search))
         {
@@ -477,7 +479,7 @@ public class AttendanceService
         };
     }
 
-    public List<AttendanceReportRow> GetAttendanceReportExport(int month, int year, string? status)
+    public List<AttendanceReportRow> GetAttendanceReportExport(int month, int year, string? status, string? employeeType)
     {
         var conditions = new List<string> { "[Month] = @Month", "[Year] = @Year" };
         var parameters = new List<SqlParameter>
@@ -487,6 +489,7 @@ public class AttendanceService
         };
 
         AddConsecutiveDateStatusFilter(conditions, status);
+        AddEmployeeTypeFilter(conditions, parameters, employeeType);
 
         using var conn = new SqlConnection(_connectionString);
         conn.Open();
@@ -529,6 +532,7 @@ public class AttendanceService
         var detailDate = reader.IsDBNull(2) ? null : reader.GetString(2);
         return new FirstWarningReportRecord
         {
+            RecordKey = recordKey,
             EmployeeName = reader.GetString(0),
             LocationName = reader.IsDBNull(1) ? "" : reader.GetString(1),
             FirstWarningSent = reader.GetInt32(3) == 1,
@@ -536,24 +540,84 @@ public class AttendanceService
         };
     }
 
-    public bool MarkFirstWarningGenerated(string recordKey)
+    public List<FirstWarningReportRecord> GetFirstWarningReportRecords(int month, int year, string? employeeType)
     {
+        var records = new List<FirstWarningReportRecord>();
+        var conditions = new List<string>
+        {
+            "[Month] = @Month",
+            "[Year] = @Year",
+            "FirstNotif = 0"
+        };
+        var parameters = new List<SqlParameter>
+        {
+            new("@Month", month),
+            new("@Year", year)
+        };
+        AddEmployeeTypeFilter(conditions, parameters, employeeType);
+
         using var conn = new SqlConnection(_connectionString);
         conn.Open();
         using var cmd = new SqlCommand($@"
-            UPDATE ar
-            SET FirstNotif = 1,
-                FirstNotifDate = @FirstNotifDate
-            FROM dbo.AttendanceRecords ar
-            WHERE ar.RecordKey = @RecordKey
-                AND ar.FirstNotif = 0
-                AND {HasFiveConsecutiveDatesSql}", conn);
-        cmd.Parameters.Add(new SqlParameter("@RecordKey", recordKey));
-        cmd.Parameters.Add(new SqlParameter(
-            "@FirstNotifDate",
-            DateTime.Today.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)));
+            SELECT RecordKey, EmpName, LocationName, DetailDate
+            FROM dbo.AttendanceRecords
+            WHERE {string.Join(" AND ", conditions)}
+            ORDER BY EmpName", conn);
+        cmd.Parameters.AddRange(CloneParameters(parameters));
 
-        return cmd.ExecuteNonQuery() == 1;
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            var detailDate = reader.IsDBNull(3) ? null : reader.GetString(3);
+            var firstFiveDayAbsenceDate = GetFirstFiveConsecutiveDate(detailDate);
+            if (!firstFiveDayAbsenceDate.HasValue)
+                continue;
+
+            records.Add(new FirstWarningReportRecord
+            {
+                RecordKey = reader.GetString(0),
+                EmployeeName = reader.GetString(1),
+                LocationName = reader.IsDBNull(2) ? "" : reader.GetString(2),
+                FirstFiveDayAbsenceDate = firstFiveDayAbsenceDate
+            });
+        }
+
+        return records;
+    }
+
+    public bool MarkFirstWarningGenerated(string recordKey)
+    {
+        return MarkFirstWarningsGenerated(new[] { recordKey });
+    }
+
+    public bool MarkFirstWarningsGenerated(IReadOnlyCollection<string> recordKeys)
+    {
+        if (recordKeys.Count == 0)
+            return false;
+
+        using var conn = new SqlConnection(_connectionString);
+        conn.Open();
+        using var transaction = conn.BeginTransaction();
+        var generatedDate = DateTime.Today.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+        foreach (var recordKey in recordKeys)
+        {
+            using var cmd = new SqlCommand($@"
+                UPDATE ar
+                SET FirstNotif = 1,
+                    FirstNotifDate = @FirstNotifDate
+                FROM dbo.AttendanceRecords ar
+                WHERE ar.RecordKey = @RecordKey
+                    AND ar.FirstNotif = 0
+                    AND {HasFiveConsecutiveDatesSql}", conn, transaction);
+            cmd.Parameters.Add(new SqlParameter("@RecordKey", recordKey));
+            cmd.Parameters.Add(new SqlParameter("@FirstNotifDate", generatedDate));
+
+            if (cmd.ExecuteNonQuery() != 1)
+                return false;
+        }
+
+        transaction.Commit();
+        return true;
     }
 
     private static void AddConsecutiveDateStatusFilter(List<string> conditions, string? status)
@@ -562,6 +626,24 @@ public class AttendanceService
             conditions.Add(HasFiveConsecutiveDatesSql);
         else if (status == "unchecked")
             conditions.Add($"NOT ({HasFiveConsecutiveDatesSql})");
+    }
+
+    private static void AddEmployeeTypeFilter(
+        List<string> conditions,
+        List<SqlParameter> parameters,
+        string? employeeType)
+    {
+        switch (employeeType)
+        {
+            case "Head Office":
+            case "Warehouse":
+                conditions.Add("LocationName = @EmployeeTypeLocation");
+                parameters.Add(new SqlParameter("@EmployeeTypeLocation", employeeType));
+                break;
+            case "Store":
+                conditions.Add("LocationName NOT IN ('Head Office', 'Warehouse')");
+                break;
+        }
     }
 
     private static string FormatDetailDates(string? detailDate)

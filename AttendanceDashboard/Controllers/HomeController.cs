@@ -10,15 +10,21 @@ public class HomeController : Controller
     private readonly ILogger<HomeController> _logger;
     private readonly AttendanceService _attendanceService;
     private readonly FirstWarningDocumentService _firstWarningDocumentService;
+    private readonly FirstWarningBatchGenerationService _firstWarningBatchGenerationService;
+    private readonly FirstWarningGenerationJobStore _firstWarningGenerationJobs;
 
     public HomeController(
         ILogger<HomeController> logger,
         AttendanceService attendanceService,
-        FirstWarningDocumentService firstWarningDocumentService)
+        FirstWarningDocumentService firstWarningDocumentService,
+        FirstWarningBatchGenerationService firstWarningBatchGenerationService,
+        FirstWarningGenerationJobStore firstWarningGenerationJobs)
     {
         _logger = logger;
         _attendanceService = attendanceService;
         _firstWarningDocumentService = firstWarningDocumentService;
+        _firstWarningBatchGenerationService = firstWarningBatchGenerationService;
+        _firstWarningGenerationJobs = firstWarningGenerationJobs;
     }
 
     public IActionResult Index(DateOnly? dateFrom, DateOnly? dateTo, List<string>? location, string? employee, string? unit, string? position, string? organization, string? division)
@@ -113,12 +119,13 @@ public class HomeController : Controller
         return View(vm);
     }
 
-    public IActionResult AttendanceReport(int? month, int? year, string? status)
+    public IActionResult AttendanceReport(int? month, int? year, string? status, string? employeeType)
     {
         var now = DateTime.Now;
         ViewBag.Month = month ?? now.Month;
         ViewBag.Year = year ?? now.Year;
         ViewBag.Status = status ?? "all";
+        ViewBag.EmployeeType = employeeType ?? "all";
         return View();
     }
 
@@ -132,10 +139,11 @@ public class HomeController : Controller
         [FromForm(Name = "order[0][dir]")] string? orderDir,
         int month,
         int year,
-        string? status)
+        string? status,
+        string? employeeType)
     {
         var result = _attendanceService.GetAttendanceReportData(
-            draw, start, length, search, orderColumn, orderDir, month, year, status);
+            draw, start, length, search, orderColumn, orderDir, month, year, status, employeeType);
         return Json(result);
     }
 
@@ -164,9 +172,39 @@ public class HomeController : Controller
             document.FileName);
     }
 
-    public IActionResult ExportAttendanceReport(int month, int year, string? status)
+    [HttpPost]
+    public IActionResult GenerateFirstWarnings(int month, int year, string? employeeType)
     {
-        var rows = _attendanceService.GetAttendanceReportExport(month, year, status);
+        return Accepted(new { jobId = _firstWarningBatchGenerationService.Start(month, year, employeeType) });
+    }
+
+    [HttpGet]
+    public IActionResult FirstWarningGenerationStatus(Guid jobId)
+    {
+        var status = _firstWarningGenerationJobs.GetStatus(jobId);
+        return status is null ? NotFound() : Json(status);
+    }
+
+    [HttpGet]
+    public IActionResult DownloadFirstWarningZip(Guid jobId)
+    {
+        var status = _firstWarningGenerationJobs.GetStatus(jobId);
+        if (status is null)
+            return NotFound(new { error = "The generation job was not found." });
+        if (status.Error is not null)
+            return Conflict(new { error = status.Error });
+        if (!status.Completed)
+            return Conflict(new { error = "The ZIP file is not ready yet." });
+
+        var file = _firstWarningGenerationJobs.GetFile(jobId);
+        return file is null
+            ? NotFound(new { error = "The generated ZIP file is no longer available." })
+            : File(file.Content, "application/zip", file.FileName);
+    }
+
+    public IActionResult ExportAttendanceReport(int month, int year, string? status, string? employeeType)
+    {
+        var rows = _attendanceService.GetAttendanceReportExport(month, year, status, employeeType);
 
         using var wb = new ClosedXML.Excel.XLWorkbook();
         var ws = wb.Worksheets.Add("Attendance Report");

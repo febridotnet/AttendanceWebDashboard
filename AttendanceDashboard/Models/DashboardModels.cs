@@ -153,6 +153,7 @@ public class AttendanceReportResult
 
 public class FirstWarningReportRecord
 {
+    public string RecordKey { get; set; } = "";
     public string EmployeeName { get; set; } = "";
     public string LocationName { get; set; } = "";
     public bool FirstWarningSent { get; set; }

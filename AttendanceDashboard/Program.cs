@@ -6,6 +6,8 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddControllersWithViews();
 builder.Services.AddScoped<AttendanceService>();
 builder.Services.AddScoped<FirstWarningDocumentService>();
+builder.Services.AddSingleton<FirstWarningGenerationJobStore>();
+builder.Services.AddSingleton<FirstWarningBatchGenerationService>();
 
 var app = builder.Build();
 
